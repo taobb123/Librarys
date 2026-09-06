@@ -141,10 +141,10 @@ def init_database():
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             """)
             
-            # 初始化系统配置（显示图书和问题模块）
+            # 初始化系统配置（只显示图书模块，不显示问题模块）
             cursor.execute("""
                 INSERT INTO system_config (config_key, config_value)
-                VALUES ('module_visibility', '{"books": true, "problems": true}')
+                VALUES ('module_visibility', '{"books": true, "problems": false}')
                 ON DUPLICATE KEY UPDATE config_value = VALUES(config_value)
             """)
             

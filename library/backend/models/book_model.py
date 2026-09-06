@@ -168,7 +168,7 @@ def scan_books_directory(books_path, update_existing=False):
             'error': error_msg
         }
     
-    supported_formats = ['.pdf', '.epub', '.azw3', '.mobi', '.txt', '.md', '.markdown', '.html', '.htm']
+    supported_formats = ['.pdf', '.epub', '.azw', '.azw3', '.azw4', '.mobi', '.txt', '.md', '.markdown', '.html', '.htm']
     added_count = 0
     updated_count = 0
     

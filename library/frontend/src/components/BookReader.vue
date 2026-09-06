@@ -77,19 +77,19 @@
         </div>
 
         <div class="reader-content">
-          <div v-if="loading" class="loading">加载中...</div>
-          <div v-else-if="error" class="error">
+          <div v-if="error" class="error">
             <p>{{ error }}</p>
             <button @click="loadBook">重试</button>
           </div>
-          <div v-else class="viewer">
-            <!-- PDF阅读器 -->
-            <iframe
-              v-if="supportedFormats.pdf.includes(fileFormat)"
+          <div v-show="!error" class="viewer">
+            <!-- PDF阅读器：用 PDF.js 追踪页码，才能记住并跳回上次位置 -->
+            <PdfReader
+              v-if="supportedFormats.pdf.includes(fileFormat) && currentBook"
+              :key="currentBook.id"
+              :book-id="currentBook.id"
               :src="bookFileUrl"
-              class="pdf-viewer"
-              frameborder="0"
-            ></iframe>
+              @progress="onPdfProgress"
+            />
 
             <!-- EPUB阅读器（优先尝试EPUB.js，失败则使用转换后的HTML） -->
             <div
@@ -147,6 +147,11 @@
               </div>
             </div>
           </div>
+          <div v-if="loading" class="loading-overlay">加载中...</div>
+          <div v-if="showProgressBar" class="reading-progress-overlay">
+            <div class="reading-progress-fill" :style="{ width: `${progressPercent}%` }"></div>
+            <span class="reading-progress-text">{{ progressText }}</span>
+          </div>
         </div>
       </div>
     </div>
@@ -157,6 +162,8 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useBookStore } from '@/stores/bookStore'
 import { getBookFileUrl } from '@/api/books'
+import PdfReader from '@/components/PdfReader.vue'
+import { getReadingPosition, saveReadingPosition } from '@/utils/readingProgress'
 // @ts-ignore - epubjs类型定义可能不完整
 import Epub from 'epubjs'
 
@@ -220,13 +227,78 @@ const renditionRef = ref<any>(null)
 const textContent = ref<string>('')
 const useEpubFallback = ref(false)
 const isHtmlContent = ref(false)
+let persistReady = false
+let textScrollHandler: (() => void) | null = null
+let textSaveTimer: ReturnType<typeof setTimeout> | null = null
+let epubResizeHandler: (() => void) | null = null
+const progressPercent = ref(0)
+const progressText = ref('阅读进度')
+const showProgressBar = computed(() => {
+  if (!currentBook.value || error.value || loading.value) return false
+  return (
+    supportedFormats.pdf.includes(fileFormat.value) ||
+    supportedFormats.epub.includes(fileFormat.value) ||
+    supportedFormats.text.includes(fileFormat.value)
+  )
+})
+
+function setReadingProgress(percent: number, text: string) {
+  progressPercent.value = Math.min(100, Math.max(0, Math.round(percent)))
+  progressText.value = text
+}
+
+function resetReadingProgress() {
+  progressPercent.value = 0
+  progressText.value = '阅读进度'
+}
+
+function onPdfProgress(payload: { page: number; pageCount: number; percent: number }) {
+  const percent = payload.pageCount ? (payload.page / payload.pageCount) * 100 : payload.percent
+  setReadingProgress(
+    percent,
+    `第 ${payload.page} / ${payload.pageCount} 页 · 已读 ${Math.round(percent)}%`
+  )
+}
+
+function updateEpubProgress(location: any) {
+  const displayed = location?.start?.displayed
+  const percentage = location?.start?.percentage
+  if (typeof percentage === 'number' && !Number.isNaN(percentage) && percentage > 0) {
+    setReadingProgress(percentage * 100, `已读 ${Math.round(percentage * 100)}%`)
+    return
+  }
+  if (displayed?.page && displayed?.total) {
+    setReadingProgress(
+      (displayed.page / displayed.total) * 100,
+      `第 ${displayed.page} / ${displayed.total} 页`
+    )
+    return
+  }
+  setReadingProgress(0, '阅读中')
+}
+
+function updateTextProgress() {
+  const el = textContainer.value
+  if (!el) return
+  const max = el.scrollHeight - el.clientHeight
+  const ratio = max > 0 ? el.scrollTop / max : 0
+  setReadingProgress(ratio * 100, `已读 ${Math.round(ratio * 100)}%`)
+}
+
+function resizeEpub() {
+  if (!renditionRef.value || !epubContainer.value) return
+  const rect = epubContainer.value.getBoundingClientRect()
+  if (rect.width > 0 && rect.height > 0) {
+    renditionRef.value.resize(rect.width, rect.height)
+  }
+}
 
 // 支持的格式分类
 const supportedFormats = {
   pdf: ['pdf'],
   epub: ['epub'],
   text: ['txt', 'md', 'markdown', 'html', 'htm'],
-  ebook: ['azw3', 'mobi', 'azw']
+  ebook: ['azw3', 'mobi', 'azw', 'azw4']
 }
 
 // 获取当前文件格式
@@ -241,9 +313,15 @@ const bookFileUrl = computed(() => {
 
 watch(
   currentBook,
-  async (newBook) => {
+  async (newBook, oldBook) => {
+    if (oldBook) {
+      persistTextProgress(oldBook.id)
+    }
+    persistReady = false
+    unbindTextScroll()
+    destroyEpub()
+    resetReadingProgress()
     if (!newBook) {
-      cleanup()
       return
     }
 
@@ -267,7 +345,6 @@ watch(
           await loadText()
         }
       } else if (supportedFormats.pdf.includes(format)) {
-        // PDF使用iframe，无需额外处理
         loading.value = false
       } else if (supportedFormats.text.includes(format)) {
         await nextTick()
@@ -287,11 +364,24 @@ watch(
   { immediate: true }
 )
 
+function persistOnLeave() {
+  persistTextProgress()
+}
+
+onMounted(() => {
+  window.addEventListener('beforeunload', persistOnLeave)
+})
+
 onUnmounted(() => {
+  window.removeEventListener('beforeunload', persistOnLeave)
   cleanup()
 })
 
-function cleanup() {
+function destroyEpub() {
+  if (epubResizeHandler) {
+    window.removeEventListener('resize', epubResizeHandler)
+    epubResizeHandler = null
+  }
   if (renditionRef.value) {
     try {
       renditionRef.value.destroy()
@@ -305,11 +395,22 @@ function cleanup() {
   }
 }
 
+function cleanup() {
+  persistTextProgress()
+  persistReady = false
+  unbindTextScroll()
+  destroyEpub()
+}
+
 async function loadEpub() {
-  if (!epubContainer.value || !currentBook.value) return
+  if (!currentBook.value) return
+  await nextTick()
+  if (!epubContainer.value) {
+    throw new Error('EPUB 容器未就绪')
+  }
 
   try {
-    cleanup()
+    destroyEpub()
 
     // 创建EPUB实例
     const url = bookFileUrl.value
@@ -320,11 +421,57 @@ async function loadEpub() {
       width: '100%',
       height: '100%',
       spread: 'none',
+      flow: 'scrolled-doc',
     })
 
-    // 显示第一页
-    await renditionRef.value.display()
+    try {
+      renditionRef.value.hooks.content.register((contents: any) => {
+        const doc = contents.document
+        if (!doc?.head) return
+        const style = doc.createElement('style')
+        style.textContent = `
+          html, body { height: 100% !important; min-height: 100% !important; margin-bottom: 0 !important; }
+          footer, .footer, .page-footer { display: none !important; }
+        `
+        doc.head.appendChild(style)
+      })
+    } catch {
+      // 部分 EPUB.js 版本可能没有 hooks
+    }
 
+    const saved = currentBook.value ? getReadingPosition(currentBook.value.id) : null
+    const target = saved?.format === 'epub' && saved.cfi ? saved.cfi : undefined
+    await Promise.race([
+      renditionRef.value.display(target),
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error('EPUB 加载超时')), 20000)
+      }),
+    ])
+
+    resizeEpub()
+    epubResizeHandler = resizeEpub
+    window.addEventListener('resize', epubResizeHandler)
+
+    renditionRef.value.on('relocated', (location: any) => {
+      updateEpubProgress(location)
+      if (!persistReady || !currentBook.value) return
+      const cfi = location?.start?.cfi
+      if (!cfi) return
+      saveReadingPosition(currentBook.value.id, {
+        format: 'epub',
+        cfi,
+        percent: location?.start?.percentage,
+      })
+    })
+
+    try {
+      const loc = renditionRef.value.currentLocation?.()
+      if (loc) updateEpubProgress(loc)
+    } catch {
+      setReadingProgress(0, '阅读中')
+    }
+
+    persistReady = true
     loading.value = false
   } catch (err: any) {
     error.value = `EPUB加载失败: ${err.message}`
@@ -334,7 +481,11 @@ async function loadEpub() {
 }
 
 async function loadText() {
-  if (!textContainer.value || !currentBook.value) return
+  if (!currentBook.value) return
+  await nextTick()
+  if (!textContainer.value) {
+    throw new Error('文本容器未就绪')
+  }
 
   try {
     const { getBookText } = await import('@/api/books')
@@ -359,6 +510,10 @@ async function loadText() {
           textContainer.value.innerHTML = formatTextContent(result.content)
         }
       }
+      restoreTextProgress()
+      bindTextScroll()
+      updateTextProgress()
+      persistReady = true
       loading.value = false
     } else {
       throw new Error(result.message || '读取文本失败')
@@ -368,6 +523,51 @@ async function loadText() {
     loading.value = false
     throw err
   }
+}
+
+function unbindTextScroll() {
+  if (textContainer.value && textScrollHandler) {
+    textContainer.value.removeEventListener('scroll', textScrollHandler)
+  }
+  textScrollHandler = null
+  if (textSaveTimer) {
+    clearTimeout(textSaveTimer)
+    textSaveTimer = null
+  }
+}
+
+function persistTextProgress(bookId = currentBook.value?.id) {
+  if (!persistReady || !bookId || !textContainer.value) return
+  const el = textContainer.value
+  const scrollHeight = el.scrollHeight
+  saveReadingPosition(bookId, {
+    format: 'text',
+    scrollTop: el.scrollTop,
+    scrollRatio: scrollHeight > 0 ? el.scrollTop / scrollHeight : 0,
+  })
+}
+
+function restoreTextProgress() {
+  if (!currentBook.value || !textContainer.value) return
+  const saved = getReadingPosition(currentBook.value.id)
+  if (saved?.format !== 'text') return
+  const el = textContainer.value
+  if (saved.scrollRatio != null) {
+    el.scrollTop = saved.scrollRatio * el.scrollHeight
+  } else if (saved.scrollTop != null) {
+    el.scrollTop = saved.scrollTop
+  }
+}
+
+function bindTextScroll() {
+  unbindTextScroll()
+  if (!textContainer.value) return
+  textScrollHandler = () => {
+    updateTextProgress()
+    if (textSaveTimer) clearTimeout(textSaveTimer)
+    textSaveTimer = setTimeout(() => persistTextProgress(), 400)
+  }
+  textContainer.value.addEventListener('scroll', textScrollHandler)
 }
 
 function formatTextContent(content: string): string {
@@ -394,16 +594,20 @@ function formatDate(dateString: string) {
   return date.toLocaleString('zh-CN')
 }
 
-function addCurrentBookmark() {
+async function addCurrentBookmark() {
   const note = prompt('请输入笔记（可选）：')
   const position = renditionRef.value
     ? `第 ${renditionRef.value.currentLocation()?.start?.displayed?.page || '?'} 页`
     : '当前位置'
 
-  bookStore.addBookmark({
-    position: position,
-    note: note || undefined,
-  })
+  try {
+    await bookStore.addBookmark({
+      position: position,
+      note: note || undefined,
+    })
+  } catch (error) {
+    console.error('添加书签失败:', error)
+  }
 }
 
 function removeBookmark(bookmarkId: number) {
@@ -694,6 +898,7 @@ async function handleToggleFavorite() {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  position: relative;
 }
 
 .loading,
@@ -704,6 +909,48 @@ async function handleToggleFavorite() {
   justify-content: center;
   height: 100%;
   color: #999;
+}
+
+.loading-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f9f9f9;
+  color: #999;
+  z-index: 5;
+}
+
+.reading-progress-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 252, 245, 0.94);
+  border-top: 1px solid #e2d6c0;
+  z-index: 8;
+  pointer-events: none;
+}
+
+.reading-progress-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(66, 185, 131, 0.4);
+  transition: width 0.2s ease;
+}
+
+.reading-progress-text {
+  position: relative;
+  z-index: 1;
+  font-size: 13px;
+  color: #333;
 }
 
 .error button {
@@ -717,7 +964,9 @@ async function handleToggleFavorite() {
 }
 
 .viewer {
-  height: 100%;
+  flex: 1;
+  min-height: 0;
+  height: auto;
   overflow: hidden;
 }
 
@@ -730,8 +979,20 @@ async function handleToggleFavorite() {
 .epub-viewer {
   width: 100%;
   height: 100%;
-  overflow-y: auto;
-  padding: 20px;
+  overflow: hidden;
+  padding: 0;
+}
+
+.epub-viewer :deep(.epub-container),
+.epub-viewer :deep(.epub-view) {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.epub-viewer :deep(iframe) {
+  width: 100% !important;
+  min-height: 100% !important;
+  border: 0;
 }
 
 .text-viewer {

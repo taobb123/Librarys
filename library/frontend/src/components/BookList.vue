@@ -132,6 +132,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useBookStore } from '@/stores/bookStore'
 import * as bookApi from '@/api/books'
+import { removeReadingPosition } from '@/utils/readingProgress'
 
 defineEmits<{
   close: []
@@ -319,6 +320,7 @@ async function confirmDelete() {
   
   try {
     await bookApi.deleteBook(book.id)
+    removeReadingPosition(book.id)
     
     // 关闭对话框和右键菜单
     deleteConfirm.value.show = false

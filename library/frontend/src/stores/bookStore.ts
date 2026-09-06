@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { Book, Category, Bookmark } from '@/api/books'
 import * as bookApi from '@/api/books'
+import { removeReadingPosition } from '@/utils/readingProgress'
 
 const STORAGE_KEY = 'library-book-store'
 const STORAGE_KEYS = {
@@ -198,6 +199,7 @@ export const useBookStore = defineStore('book', () => {
         } else {
           // 如果图书不存在，清除保存的ID
           localStorage.removeItem(STORAGE_KEYS.CURRENT_BOOK_ID)
+          removeReadingPosition(saved.currentBookId)
         }
       }
     } catch (error) {

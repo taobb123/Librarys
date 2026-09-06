@@ -64,14 +64,20 @@ def get_book_file(book_id):
         'pdf': 'application/pdf',
         'epub': 'application/epub+zip',
         'txt': 'text/plain; charset=utf-8',
+        'azw': 'application/vnd.amazon.ebook',
         'azw3': 'application/x-mobi8-ebook',
+        'azw4': 'application/vnd.amazon.ebook',
         'mobi': 'application/x-mobipocket-ebook',
         'html': 'text/html; charset=utf-8',
         'htm': 'text/html; charset=utf-8',
     }
     
     mimetype = mimetypes.get(file_format, 'application/octet-stream')
-    return send_file(file_path, mimetype=mimetype)
+    response = send_file(file_path, mimetype=mimetype, conditional=True)
+    response.headers['Access-Control-Expose-Headers'] = (
+        'Accept-Ranges, Content-Encoding, Content-Length, Content-Range'
+    )
+    return response
 
 @books_bp.route('/<int:book_id>/text', methods=['GET'])
 def get_book_text(book_id):
@@ -321,15 +327,15 @@ def get_bookmarks(book_id):
 
 @books_bp.route('/<int:book_id>/bookmarks', methods=['POST'])
 def create_bookmark(book_id):
-    """创建书签"""
+    """创建书签，返回完整的书签对象"""
     data = request.get_json()
-    bookmark_id = add_bookmark(
+    bookmark = add_bookmark(
         book_id=book_id,
         page_number=data.get('page_number'),
         position=data.get('position'),
         note=data.get('note')
     )
-    return jsonify({'success': True, 'data': {'id': bookmark_id}})
+    return jsonify({'success': True, 'data': bookmark})
 
 @books_bp.route('/bookmarks/<int:bookmark_id>', methods=['PUT'])
 def update_bookmark_api(bookmark_id):

@@ -4,7 +4,7 @@
 from backend.models.db import get_db_connection
 
 def add_bookmark(book_id, page_number=None, position=None, note=None):
-    """添加书签"""
+    """添加书签，返回完整的书签对象"""
     conn = get_db_connection()
     try:
         with conn.cursor() as cursor:
@@ -12,8 +12,17 @@ def add_bookmark(book_id, page_number=None, position=None, note=None):
                 INSERT INTO bookmarks (book_id, page_number, position, note)
                 VALUES (%s, %s, %s, %s)
             """, (book_id, page_number, position, note))
+            bookmark_id = cursor.lastrowid
             conn.commit()
-            return cursor.lastrowid
+            
+            # 返回完整的书签对象
+            cursor.execute("""
+                SELECT id, book_id, page_number, position, note, created_at
+                FROM bookmarks
+                WHERE id = %s
+            """, (bookmark_id,))
+            bookmark = cursor.fetchone()
+            return bookmark
     finally:
         conn.close()
 
