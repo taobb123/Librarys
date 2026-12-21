@@ -28,6 +28,12 @@ app.register_blueprint(books_bp)
 app.register_blueprint(problems_bp)
 app.register_blueprint(config_bp)
 
+try:
+    from backend.models.library_db import init_library_database
+    init_library_database()
+except Exception as e:
+    print(f"图书数据库初始化失败：{str(e)}")
+
 @app.route('/api/health', methods=['GET'])
 def health_check():
     """健康检查"""
@@ -39,8 +45,16 @@ def index():
     return jsonify({'message': 'Library API Server'})
 
 if __name__ == '__main__':
-    # 初始化数据库
-    print("正在初始化数据库...")
+    # 初始化图书 SQLite。问题模块仍使用 MySQL，失败时不影响图书库。
+    print("正在初始化图书数据库...")
+    try:
+        from backend.models.library_db import init_library_database, migrate_books_from_mysql_if_empty
+        init_library_database()
+        migrate_books_from_mysql_if_empty()
+    except Exception as e:
+        print(f"图书数据库初始化失败：{str(e)}")
+
+    print("正在初始化 MySQL...")
     try:
         from backend.models.db import init_database
         init_database()

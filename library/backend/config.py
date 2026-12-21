@@ -4,12 +4,17 @@
 import os
 
 class Config:
-    # MySQL数据库配置
+    # MySQL数据库配置（问题模块等仍可使用）
     MYSQL_HOST = os.getenv('MYSQL_HOST', 'localhost')
     MYSQL_PORT = int(os.getenv('MYSQL_PORT', 3306))
     MYSQL_USER = os.getenv('MYSQL_USER', 'root')
     MYSQL_PASSWORD = os.getenv('MYSQL_PASSWORD', 'guox123123')
     MYSQL_DATABASE = 'library'
+
+    # 图书模块使用本地 SQLite，重启后不依赖外部数据库服务
+    BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    DATA_DIR = os.getenv('LIBRARY_DATA_DIR', os.path.join(BASE_DIR, 'data'))
+    LIBRARY_DB_PATH = os.getenv('LIBRARY_DB_PATH', os.path.join(DATA_DIR, 'library.sqlite'))
     
     # 图书文件路径
     BOOKS_PATH = os.getenv('BOOKS_PATH', 'D:\\Books')

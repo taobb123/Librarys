@@ -6,7 +6,7 @@
       <button type="button" @click="loadPdf">重试</button>
     </div>
     <template v-else>
-      <div class="pdf-toolbar">
+      <div v-if="!hideToolbar" class="pdf-toolbar">
         <button type="button" :disabled="currentPage <= 1" @click="goToPage(currentPage - 1)">
           上一页
         </button>
@@ -40,9 +40,12 @@
           :key="pageNum"
           class="pdf-page-slot"
           :data-page="pageNum"
-          :style="{ minHeight: `${slotHeight}px`, minWidth: `${slotWidth}px` }"
+          :style="{ minHeight: `${slotHeight}px` }"
         >
-          <canvas :data-page-canvas="pageNum"></canvas>
+          <div class="pdf-page-frame" :style="{ '--total-scale-factor': String(scale) }">
+            <canvas :data-page-canvas="pageNum"></canvas>
+            <div class="textLayer" :data-page-text="pageNum"></div>
+          </div>
         </div>
       </div>
     </template>
@@ -51,20 +54,34 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist'
+import { getDocument, GlobalWorkerOptions, TextLayer } from 'pdfjs-dist'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { getReadingPosition, saveReadingPosition } from '@/utils/readingProgress'
+import { ensureReadingPosition, flushReadingPosition, getReadingPosition, saveReadingPosition } from '@/utils/readingProgress'
 
 GlobalWorkerOptions.workerSrc = pdfWorker
 
 const props = defineProps<{
   bookId: number
   src: string
+  hideToolbar?: boolean
 }>()
 
+export interface PdfTocItem {
+  title: string
+  page: number | null
+  depth: number
+}
+
+export interface PdfSearchHit {
+  page: number
+  snippet: string
+  chapter: string
+}
+
 const emit = defineEmits<{
-  progress: [payload: { page: number; pageCount: number; percent: number }]
+  progress: [payload: { page: number; pageCount: number; percent: number; chapter: string }]
+  outline: [items: PdfTocItem[]]
 }>()
 
 const loading = ref(true)
@@ -78,7 +95,6 @@ const progressPercent = computed(() => {
 })
 const scale = ref(1.2)
 const slotHeight = ref(800)
-const slotWidth = ref(600)
 const scrollEl = ref<HTMLElement | null>(null)
 const rootEl = ref<HTMLElement | null>(null)
 
@@ -93,7 +109,8 @@ let hintTimer: ReturnType<typeof setTimeout> | null = null
 let observer: IntersectionObserver | null = null
 const rendering = new Set<number>()
 const rendered = new Set<number>()
-const renderTasks = new Map<number, { cancel: () => void }>()
+const renderTasks = new Map<number, { cancel: () => void; promise: Promise<void> }>()
+const outlineItems = ref<PdfTocItem[]>([])
 const MIN_SCALE = 0.4
 const MAX_SCALE = 5
 
@@ -103,6 +120,7 @@ watch([currentPage, pageCount], ([page, total]) => {
     page,
     pageCount: total,
     percent: (page / total) * 100,
+    chapter: chapterForPage(page),
   })
 })
 
@@ -207,20 +225,30 @@ async function loadPdf() {
     loading.value = false
     await nextTick()
     if (seq !== loadSeq) return
+    await ensureReadingPosition(props.bookId)
+    if (seq !== loadSeq) return
     await applyFitWidthScale()
-    bindObserver()
-
+    if (seq !== loadSeq) return
     const saved = getReadingPosition(props.bookId)
     const targetPage =
       saved?.format === 'pdf' && saved.page
         ? clampPage(saved.page)
         : 1
     await goToPage(targetPage, false)
+    if (seq !== loadSeq) return
+    bindObserver()
+    await loadOutline()
     if (seq === loadSeq) {
       readyToSave = true
       if (saved?.format === 'pdf' && saved.page && targetPage > 1) {
         showRestoreHint(targetPage)
       }
+      emit('progress', {
+        page: currentPage.value,
+        pageCount: pageCount.value,
+        percent: pageCount.value ? (currentPage.value / pageCount.value) * 100 : 0,
+        chapter: chapterForPage(currentPage.value),
+      })
     }
   } catch (err: any) {
     if (seq !== loadSeq) return
@@ -281,7 +309,6 @@ async function applyFitWidthScale() {
 function updateSlotSize(page: { getViewport: (params: { scale: number }) => { width: number; height: number } }) {
   const viewport = page.getViewport({ scale: scale.value })
   slotHeight.value = Math.ceil(viewport.height + 24)
-  slotWidth.value = Math.ceil(viewport.width + 32)
 }
 
 function clampScale(value: number) {
@@ -295,7 +322,17 @@ async function renderPage(pageNum: number, force = false) {
   )
   if (!canvas) return
 
-  renderTasks.get(pageNum)?.cancel()
+  const previous = renderTasks.get(pageNum)
+  if (previous) {
+    try {
+      previous.cancel()
+      await previous.promise
+    } catch {
+      // 取消进行中的绘制后继续
+    }
+  }
+  if (!pdfDoc || !scrollEl.value?.querySelector(`[data-page-canvas="${pageNum}"]`)) return
+
   rendering.add(pageNum)
   rendered.delete(pageNum)
   try {
@@ -307,16 +344,14 @@ async function renderPage(pageNum: number, force = false) {
     canvas.style.width = `${Math.floor(viewport.width)}px`
     canvas.style.height = `${Math.floor(viewport.height)}px`
 
-    const context = canvas.getContext('2d')
-    if (!context) return
-    context.setTransform(dpr, 0, 0, dpr, 0, 0)
     const task = page.render({
-      canvasContext: context,
-      viewport,
       canvas,
+      viewport,
+      ...(dpr === 1 ? {} : { transform: [dpr, 0, 0, dpr, 0, 0] }),
     })
     renderTasks.set(pageNum, task)
     await task.promise
+    await renderTextLayer(pageNum, page, viewport)
 
     if (pageNum === 1) {
       updateSlotSize(page)
@@ -342,7 +377,122 @@ function unrenderPage(pageNum: number) {
     canvas.width = 0
     canvas.height = 0
   }
+  const textLayer = scrollEl.value?.querySelector<HTMLElement>(`[data-page-text="${pageNum}"]`)
+  textLayer?.replaceChildren()
   rendered.delete(pageNum)
+}
+
+async function renderTextLayer(pageNum: number, page: any, viewport: any) {
+  const container = scrollEl.value?.querySelector<HTMLElement>(`[data-page-text="${pageNum}"]`)
+  if (!container) return
+  container.replaceChildren()
+  container.style.width = `${Math.floor(viewport.width)}px`
+  container.style.height = `${Math.floor(viewport.height)}px`
+  container.style.setProperty('--total-scale-factor', String(scale.value))
+  try {
+    const textContent = await page.getTextContent()
+    const layer = new TextLayer({
+      textContentSource: textContent,
+      container,
+      viewport,
+    })
+    await layer.render()
+  } catch (err) {
+    console.error(`渲染第 ${pageNum} 页文字层失败:`, err)
+  }
+}
+
+async function loadOutline() {
+  outlineItems.value = []
+  if (!pdfDoc) return
+  try {
+    const raw = await pdfDoc.getOutline()
+    outlineItems.value = await flattenOutline(raw || [], 0)
+  } catch (err) {
+    console.error('读取 PDF 目录失败:', err)
+    outlineItems.value = []
+  }
+  emit('outline', outlineItems.value)
+}
+
+async function flattenOutline(items: any[], depth: number): Promise<PdfTocItem[]> {
+  const result: PdfTocItem[] = []
+  for (const item of items) {
+    result.push({
+      title: String(item.title || '未命名章节').replace(/\u0000/g, '').trim() || '未命名章节',
+      page: await resolveOutlinePage(item),
+      depth,
+    })
+    if (item.items?.length) {
+      result.push(...await flattenOutline(item.items, depth + 1))
+    }
+  }
+  return result
+}
+
+async function resolveOutlinePage(item: any): Promise<number | null> {
+  if (!pdfDoc) return null
+  try {
+    let dest = item.dest
+    if (typeof dest === 'string') {
+      dest = await pdfDoc.getDestination(dest)
+    }
+    if (!dest && item.unsafeUrl) return null
+    const ref = Array.isArray(dest) ? dest[0] : null
+    if (!ref) return null
+    const index = await pdfDoc.getPageIndex(ref)
+    return index + 1
+  } catch {
+    return null
+  }
+}
+
+function chapterForPage(page: number) {
+  let title = ''
+  for (const item of outlineItems.value) {
+    if (item.page && item.page <= page) title = item.title
+  }
+  return title
+}
+
+async function searchBook(query: string): Promise<PdfSearchHit[]> {
+  const needle = query.trim().toLowerCase()
+  if (!pdfDoc || !needle) return []
+  const hits: PdfSearchHit[] = []
+  for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum += 1) {
+    const page = await pdfDoc.getPage(pageNum)
+    const content = await page.getTextContent()
+    const text = content.items.map((item: any) => item.str || '').join('')
+    const lower = text.toLowerCase()
+    let index = lower.indexOf(needle)
+    while (index !== -1 && hits.length < 80) {
+      const start = Math.max(0, index - 18)
+      const end = Math.min(text.length, index + needle.length + 18)
+      hits.push({
+        page: pageNum,
+        snippet: text.slice(start, end),
+        chapter: chapterForPage(pageNum),
+      })
+      index = lower.indexOf(needle, index + needle.length)
+    }
+    if (hits.length >= 80) break
+  }
+  return hits
+}
+
+function getSelectedText() {
+  return window.getSelection()?.toString().trim() || ''
+}
+
+function getLocation() {
+  return {
+    format: 'pdf' as const,
+    page: currentPage.value,
+    pageCount: pageCount.value,
+    chapter: chapterForPage(currentPage.value),
+    percent: pageCount.value ? currentPage.value / pageCount.value : 0,
+    position: String(currentPage.value),
+  }
 }
 
 function clampPage(page: number) {
@@ -354,7 +504,9 @@ async function goToPage(page: number, persist = true) {
   currentPage.value = target
   await nextTick()
   const slot = scrollEl.value?.querySelector<HTMLElement>(`[data-page="${target}"]`)
-  slot?.scrollIntoView({ block: 'start' })
+  if (slot && scrollEl.value) {
+    scrollEl.value.scrollTo({ top: slot.offsetTop, left: 0 })
+  }
   await renderPage(target, true)
   if (persist) scheduleSave()
 }
@@ -453,13 +605,6 @@ function onKeydown(event: KeyboardEvent) {
       return
     }
   }
-  if (event.key === 'ArrowRight' || event.key === 'PageDown') {
-    event.preventDefault()
-    goToPage(currentPage.value + 1)
-  } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
-    event.preventDefault()
-    goToPage(currentPage.value - 1)
-  }
 }
 
 function scheduleSave() {
@@ -474,9 +619,24 @@ function persistNow(bookId = props.bookId) {
     format: 'pdf',
     page: currentPage.value,
     pageCount: pageCount.value,
+    chapter: chapterForPage(currentPage.value) || undefined,
     percent: currentPage.value / pageCount.value,
   })
+  flushReadingPosition(bookId)
 }
+
+defineExpose({
+  goToPage,
+  prevPage: () => goToPage(currentPage.value - 1),
+  nextPage: () => goToPage(currentPage.value + 1),
+  searchBook,
+  getOutline: () => outlineItems.value,
+  getLocation,
+  getSelectedText,
+  zoomIn: () => adjustZoom(0.2),
+  zoomOut: () => adjustZoom(-0.2),
+  fitToWidth,
+})
 </script>
 
 <style scoped>
@@ -494,7 +654,7 @@ function persistNow(bookId = props.bookId) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: #ddd;
+  color: #666;
   gap: 12px;
 }
 
@@ -569,7 +729,7 @@ function persistNow(bookId = props.bookId) {
 
 .restore-hint {
   position: absolute;
-  top: 56px;
+  top: 12px;
   left: 50%;
   transform: translateX(-50%);
   padding: 8px 14px;
@@ -592,16 +752,60 @@ function persistNow(bookId = props.bookId) {
   display: flex;
   justify-content: center;
   margin: 0 auto;
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
+  max-width: 100%;
+  position: relative;
 }
 
 .pdf-page-slot + .pdf-page-slot {
   margin-top: 16px;
 }
 
+.pdf-page-frame {
+  position: relative;
+}
+
 .pdf-page-slot canvas {
   background: #fff;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.pdf-page-frame .textLayer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  line-height: 1;
+  text-align: initial;
+  transform-origin: 0 0;
+  z-index: 2;
+}
+
+.pdf-page-frame .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.pdf-page-frame .textLayer {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.pdf-page-frame .textLayer > :not(.markedContent),
+.pdf-page-frame .textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.pdf-page-frame .textLayer ::selection {
+  background: rgba(66, 185, 131, 0.35);
+  color: transparent;
 }
 </style>

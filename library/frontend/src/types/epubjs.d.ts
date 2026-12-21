@@ -1,9 +1,13 @@
 declare module 'epubjs' {
-  export default function Epub(url: string): EpubBook
+  export default function Epub(
+    input: string | ArrayBuffer,
+    options?: { replacements?: 'blobUrl' | 'base64' | 'none'; openAs?: string }
+  ): EpubBook
 
   export interface EpubBook {
     renderTo(element: HTMLElement, options: RenditionOptions): Rendition
     ready: Promise<void>
+    opened: Promise<void>
   }
 
   export interface RenditionOptions {

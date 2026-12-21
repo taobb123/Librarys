@@ -1,50 +1,29 @@
 <template>
-  <div class="book-list">
-    <div class="book-list-header">
+  <div class="book-list" :class="{ embedded }">
+    <div v-if="!embedded" class="book-list-header">
       <h2>图书目录</h2>
       <div class="header-actions">
+        <button @click="fileInput?.click()" class="import-btn" :disabled="loading">
+          导入图书
+        </button>
+        <input
+          ref="fileInput"
+          type="file"
+          class="file-input"
+          accept=".pdf,.epub,.azw,.azw3,.azw4,.mobi,.txt,.md,.markdown,.html,.htm"
+          @change="handleImport"
+        />
         <button @click="handleScan" class="scan-btn" :disabled="loading">
           {{ loading ? '扫描中...' : '扫描图书' }}
         </button>
         <button @click="handleUpdate" class="update-btn" :disabled="loading">
           {{ loading ? '更新中...' : '更新数据库' }}
         </button>
-        <button @click="$emit('close')" class="close-btn" title="隐藏侧边栏">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M18 6L6 18M6 6l12 12"/>
-          </svg>
-        </button>
       </div>
     </div>
-
-    <!-- 搜索框 -->
-    <div class="search-container">
-      <div class="search-box">
-        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="11" cy="11" r="8"></circle>
-          <path d="m21 21-4.35-4.35"></path>
-        </svg>
-        <input
-          v-model="searchKeyword"
-          type="text"
-          placeholder="搜索图书名称..."
-          class="search-input"
-        />
-        <button
-          v-if="searchKeyword"
-          @click="clearSearch"
-          class="clear-search-btn"
-          title="清除搜索"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M18 6L6 18M6 6l12 12"/>
-          </svg>
-        </button>
-      </div>
-      <!-- 搜索结果提示 -->
-      <div v-if="searchKeyword" class="search-result-info">
-        找到 {{ searchResults.length }} 本图书
-      </div>
+    <div v-else class="section-head">
+      <h2>书库</h2>
+      <span class="catalog-count">{{ displayBooks.length }} 本</span>
     </div>
 
     <div class="categories">
@@ -65,27 +44,57 @@
       </button>
     </div>
 
-    <div class="books-container">
+    <div v-if="availableTags.length" class="tag-filters">
+      <button
+        @click="selectedTag = ''"
+        :class="['tag-filter', { active: selectedTag === '' }]"
+      >
+        全部标签
+      </button>
+      <button
+        v-for="tag in availableTags"
+        :key="tag.name"
+        @click="selectedTag = tag.name"
+        :class="['tag-filter', { active: selectedTag === tag.name }]"
+      >
+        {{ tag.name }}
+        <span class="count">{{ tag.count }}</span>
+      </button>
+    </div>
+
+    <div ref="booksContainer" class="books-container">
       <div v-if="loading && (!books || books.length === 0)" class="loading">加载中...</div>
       <div v-else-if="!displayBooks || displayBooks.length === 0" class="empty">
-        {{ searchKeyword ? '未找到匹配的图书' : '暂无图书' }}
+        {{ selectedTag ? '这个标签下暂无图书' : '暂无图书' }}
       </div>
       <div v-else class="books">
         <div
           v-for="book in displayBooks"
           :key="book.id"
+          :data-book-id="book.id"
           @click="selectBook(book)"
           @contextmenu.prevent="handleRightClick($event, book)"
           :class="['book-item', { active: currentBook?.id === book.id }]"
         >
-          <div class="book-title">
-            <span v-html="highlightText(book.title || '未知标题', searchKeyword)"></span>
-          </div>
-          <div class="book-meta">
-            <span v-if="book.author" class="author">{{ book.author }}</span>
-            <span v-if="book.category" class="category">{{ book.category }}</span>
-            <span class="format">{{ book.file_format?.toUpperCase() || '' }}</span>
-          </div>
+          <span class="book-cover-slot">
+            <BookCover
+              v-if="visibleCovers.has(book.id)"
+              :book-id="book.id"
+              :title="book.title || '未知标题'"
+              :format="book.file_format"
+            />
+            <span v-else class="cover-placeholder">{{ (book.file_format || '书').toUpperCase() }}</span>
+          </span>
+          <span class="book-copy">
+            <span class="book-title">{{ book.title || '未知标题' }}</span>
+            <span class="book-meta">
+              <span v-if="book.favorited_at" class="favorite-mark">收藏</span>
+              <span v-if="book.author" class="author">{{ book.author }}</span>
+              <span v-if="book.category" class="category">{{ book.category }}</span>
+              <span v-for="tag in (book.tags || []).slice(0, 3)" :key="tag" class="tag">{{ tag }}</span>
+              <span class="format">{{ book.file_format?.toUpperCase() || '' }}</span>
+            </span>
+          </span>
         </div>
       </div>
       
@@ -96,6 +105,13 @@
         :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
         @click.stop
       >
+        <div class="context-menu-item" @click="openMetadataEditor">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 20h9"/>
+            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+          </svg>
+          <span>编辑资料</span>
+        </div>
         <div class="context-menu-item" @click="openFileLocation">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
@@ -126,21 +142,38 @@
       </div>
     </div>
   </div>
+  <BookMetadataDialog :book="editingBook" @close="editingBook = null" />
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useBookStore } from '@/stores/bookStore'
 import * as bookApi from '@/api/books'
+import type { Book } from '@/api/books'
+import BookCover from '@/components/BookCover.vue'
+import BookMetadataDialog from '@/components/BookMetadataDialog.vue'
 import { removeReadingPosition } from '@/utils/readingProgress'
 
-defineEmits<{
-  close: []
+const props = withDefaults(defineProps<{
+  embedded?: boolean
+}>(), {
+  embedded: false,
+})
+
+const emit = defineEmits<{
+  select: [bookId: number]
 }>()
+
+const embedded = computed(() => props.embedded)
 
 const bookStore = useBookStore()
 
-const searchKeyword = ref('')
+const selectedTag = ref('')
+const editingBook = ref<Book | null>(null)
+const fileInput = ref<HTMLInputElement | null>(null)
+const booksContainer = ref<HTMLElement | null>(null)
+const visibleCovers = ref(new Set<number>())
+let coverObserver: IntersectionObserver | null = null
 
 // 右键菜单
 const contextMenu = ref({
@@ -169,19 +202,6 @@ const selectedCategory = computed(() => bookStore.selectedCategory || '')
 const currentBook = computed(() => bookStore.currentBook)
 const loading = computed(() => bookStore.loading || false)
 
-// 搜索结果
-const searchResults = computed(() => {
-  if (!searchKeyword.value.trim()) {
-    return filteredBooks.value
-  }
-  
-  const keyword = searchKeyword.value.toLowerCase().trim()
-  return filteredBooks.value.filter(book => {
-    const title = (book.title || '').toLowerCase()
-    return title.includes(keyword)
-  })
-})
-
 // 获取文件格式的优先级（数字越小优先级越高）
 function getFormatPriority(format: string): number {
   const fmt = (format || '').toLowerCase()
@@ -202,7 +222,10 @@ function getFormatPriority(format: string): number {
 
 // 显示的图书列表（优先显示搜索结果，并按格式排序）
 const displayBooks = computed(() => {
-  const booksToShow = searchKeyword.value.trim() ? searchResults.value : filteredBooks.value
+  const source = filteredBooks.value
+  const booksToShow = selectedTag.value
+    ? source.filter((book) => (book.tags || []).includes(selectedTag.value))
+    : source
   
   // 按格式优先级排序，同优先级按标题排序
   return [...booksToShow].sort((a, b) => {
@@ -221,26 +244,12 @@ const displayBooks = computed(() => {
   })
 })
 
-// 高亮搜索关键词
-function highlightText(text: string, keyword: string): string {
-  if (!keyword || !keyword.trim()) {
-    return text
-  }
-  
-  const regex = new RegExp(`(${keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi')
-  return text.replace(regex, '<mark>$1</mark>')
-}
-
-function clearSearch() {
-  searchKeyword.value = ''
-}
-
 function handleRightClick(event: MouseEvent, book: any) {
   event.stopPropagation()
   
   // 计算菜单位置，确保不超出屏幕边界
   const menuWidth = 200
-  const menuHeight = 50
+  const menuHeight = 120
   let x = event.clientX
   let y = event.clientY
   
@@ -263,6 +272,11 @@ function handleRightClick(event: MouseEvent, book: any) {
   
   // 关闭删除确认对话框（如果打开）
   deleteConfirm.value.show = false
+}
+
+function openMetadataEditor() {
+  editingBook.value = contextMenu.value.book
+  contextMenu.value.show = false
 }
 
 async function openFileLocation() {
@@ -352,23 +366,75 @@ function handleClickOutside(event: MouseEvent) {
   }
 }
 
+function observeVisibleCovers() {
+  if (!coverObserver || !booksContainer.value) return
+  booksContainer.value.querySelectorAll<HTMLElement>('[data-book-id]').forEach((el) => {
+    coverObserver?.observe(el)
+  })
+}
+
 onMounted(() => {
   document.addEventListener('click', handleClickOutside)
+  coverObserver = new IntersectionObserver((entries) => {
+    const next = new Set(visibleCovers.value)
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue
+      const id = Number((entry.target as HTMLElement).dataset.bookId)
+      if (id) next.add(id)
+    }
+    visibleCovers.value = next
+  }, { rootMargin: '240px' })
+  observeVisibleCovers()
+  if (!bookStore.books.length) {
+    bookStore.fetchCategories()
+    bookStore.fetchBooks(bookStore.selectedCategory || undefined)
+  }
 })
 
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
+  coverObserver?.disconnect()
+  coverObserver = null
+})
+
+watch(displayBooks, async () => {
+  await nextTick()
+  observeVisibleCovers()
+})
+
+const availableTags = computed(() => {
+  const counts = new Map<string, number>()
+  for (const book of filteredBooks.value) {
+    for (const tag of book.tags || []) {
+      counts.set(tag, (counts.get(tag) || 0) + 1)
+    }
+  }
+  return [...counts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
 })
 
 function selectCategory(category: string) {
   bookStore.setSelectedCategory(category)
   bookStore.fetchBooks(category || undefined)
-  // 切换分类时清除搜索
-  searchKeyword.value = ''
+  selectedTag.value = ''
 }
 
 function selectBook(book: any) {
-  bookStore.fetchBook(book.id)
+  emit('select', book.id)
+}
+
+async function handleImport(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    const result = await bookStore.importBook(file)
+    alert(result.message || (result.duplicate ? '图书已存在' : '导入完成'))
+  } catch (error: any) {
+    alert(`导入失败：${error?.message || '未知错误'}`)
+  }
 }
 
 async function handleScan() {
@@ -376,7 +442,7 @@ async function handleScan() {
     try {
       const result = await bookStore.scanBooks(false)
       const message = result && typeof result === 'object'
-        ? `扫描完成！\n新增：${result.added || 0} 本`
+        ? `扫描完成！\n新增：${result.added || 0} 本\n跳过重复：${result.skipped_duplicates || 0} 本`
         : '扫描完成！'
       alert(message)
     } catch (error: any) {
@@ -397,7 +463,8 @@ async function handleUpdate() {
         const updated = result.updated ?? 0
         const deleted = result.deleted ?? 0
         
-        const message = `更新完成！\n\n新增：${added} 本\n更新：${updated} 本\n删除：${deleted} 本\n\n总计：${added + updated + deleted} 本图书已处理`
+        const skipped = result.skipped_duplicates ?? 0
+        const message = `更新完成！\n\n新增：${added} 本\n更新：${updated} 本\n删除：${deleted} 本\n跳过重复：${skipped} 本\n\n总计：${added + updated + deleted} 本图书已处理`
         alert(message)
       } else {
         alert('更新完成，但无法获取详细信息')
@@ -432,10 +499,37 @@ async function handleUpdate() {
 
 <style scoped>
 .book-list {
-  height: 100%;
+  height: auto;
   display: flex;
   flex-direction: column;
   background: #f5f5f5;
+  border: 1px solid #e6ddd2;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.book-list.embedded {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.section-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.catalog-count {
+  color: #74695d;
+  font-size: 13px;
 }
 
 .book-list-header {
@@ -444,6 +538,7 @@ async function handleUpdate() {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   background: white;
 }
 
@@ -457,6 +552,8 @@ async function handleUpdate() {
   display: flex;
   gap: 8px;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .close-btn {
@@ -483,6 +580,11 @@ async function handleUpdate() {
   display: block;
 }
 
+.file-input {
+  display: none;
+}
+
+.import-btn,
 .scan-btn,
 .update-btn {
   padding: 6px 12px;
@@ -590,6 +692,12 @@ async function handleUpdate() {
   border-bottom: 1px solid #ddd;
 }
 
+.book-list.embedded .categories {
+  padding: 16px 0 0;
+  background: transparent;
+  border-bottom: 0;
+}
+
 .category-btn {
   padding: 6px 12px;
   background: #f0f0f0;
@@ -600,8 +708,19 @@ async function handleUpdate() {
   transition: all 0.2s;
 }
 
+.book-list.embedded .category-btn {
+  background: white;
+  border-color: #e0d6c8;
+  border-radius: 999px;
+  color: #5d564e;
+}
+
 .category-btn:hover {
   background: #e0e0e0;
+}
+
+.book-list.embedded .category-btn:hover {
+  background: #efe7dc;
 }
 
 .category-btn.active {
@@ -610,15 +729,27 @@ async function handleUpdate() {
   border-color: #42b983;
 }
 
+.book-list.embedded .category-btn.active {
+  background: #2f6f52;
+  border-color: #2f6f52;
+  color: white;
+}
+
 .count {
   font-size: 11px;
   opacity: 0.8;
 }
 
 .books-container {
-  flex: 1;
+  max-height: 70vh;
   overflow-y: auto;
   padding: 8px;
+}
+
+.book-list.embedded .books-container {
+  max-height: none;
+  overflow: visible;
+  padding: 8px 0 0;
 }
 
 .loading,
@@ -635,6 +766,10 @@ async function handleUpdate() {
 }
 
 .book-item {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 12px;
+  align-items: center;
   padding: 12px;
   background: white;
   border: 1px solid #e0e0e0;
@@ -643,9 +778,21 @@ async function handleUpdate() {
   transition: all 0.2s;
 }
 
+.book-list.embedded .book-item {
+  padding: 10px 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid #eadfce;
+  border-radius: 0;
+}
+
 .book-item:hover {
   border-color: #42b983;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+.book-list.embedded .book-item:hover {
+  box-shadow: none;
 }
 
 .book-item.active {
@@ -653,11 +800,56 @@ async function handleUpdate() {
   background: #e8f5e9;
 }
 
+.book-list.embedded .book-item.active {
+  background: transparent;
+}
+
+.book-cover-slot,
+.cover-placeholder {
+  width: 48px;
+  height: 68px;
+}
+
+.cover-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: #efe6da;
+  color: #74695d;
+  font-size: 11px;
+}
+
+.book-cover-slot :deep(.cover-fallback) {
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+}
+
+.book-cover-slot :deep(.cover-fallback strong) {
+  display: none;
+}
+
+.book-cover-slot :deep(.cover-fallback span) {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.book-copy {
+  min-width: 0;
+}
+
 .book-title {
+  display: block;
   font-size: 14px;
   font-weight: 500;
   margin-bottom: 6px;
   color: #333;
+}
+
+.book-list.embedded .book-title {
+  color: #2b2723;
+  font-weight: 600;
 }
 
 .book-title mark {
@@ -668,15 +860,69 @@ async function handleUpdate() {
   border-radius: 2px;
 }
 
+.tag-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px 0;
+}
+
+.book-list.embedded .tag-filters {
+  padding: 12px 0 0;
+}
+
+.tag-filter {
+  border: 1px solid #ddd;
+  background: white;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 12px;
+  cursor: pointer;
+  color: #555;
+}
+
+.book-list.embedded .tag-filter {
+  border-color: #e0d6c8;
+  color: #5d564e;
+}
+
+.tag-filter.active {
+  background: #42b983;
+  border-color: #42b983;
+  color: white;
+}
+
+.book-list.embedded .tag-filter.active {
+  background: #2f6f52;
+  border-color: #2f6f52;
+  color: white;
+}
+
 .book-meta {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   font-size: 12px;
   color: #666;
 }
 
+.favorite-mark,
+.tag {
+  color: #8a6a12;
+}
+
+.tag {
+  background: #fff6df;
+  border-radius: 999px;
+  padding: 0 6px;
+}
+
 .author {
   color: #42b983;
+}
+
+.book-list.embedded .author {
+  color: #2f6f52;
 }
 
 .category {

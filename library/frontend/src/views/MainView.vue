@@ -1,19 +1,17 @@
 <template>
   <div class="main-view">
     <!-- 顶部工具栏 -->
-    <div class="top-toolbar">
+    <div v-show="!readerImmersive" class="top-toolbar">
       <!-- 目录打开按钮组 -->
       <div class="sidebar-toggle-group">
         <button
-          v-if="visibility.books && !showBookSidebar"
-          @click="saveShowBookSidebar(true)"
+          v-if="visibility.books"
+          @click="showHome = true"
           class="sidebar-toggle-btn"
-          title="显示图书目录"
+          :class="{ active: showHome }"
+          title="返回首页"
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 12h18M3 6h18M3 18h18"/>
-          </svg>
-          <span>图书</span>
+          <span>首页</span>
         </button>
         <button
           v-if="visibility.problems && !showProblemSidebar"
@@ -33,14 +31,15 @@
     
     <!-- 图书模块 -->
     <div v-if="visibility.books" class="module-section">
-      <div class="module-content">
-        <transition name="sidebar-slide">
-          <div v-if="showBookSidebar" class="list-area">
-            <BookList @close="saveShowBookSidebar(false)" />
-          </div>
-        </transition>
+      <LibraryHome
+        v-if="showHome"
+        @open-library="openLibrary()"
+        @open-category="openCategory"
+        @open-book="openBook"
+      />
+      <div v-else class="module-content">
         <div class="reader-area">
-          <BookReader />
+          <BookReader @immersive-change="readerImmersive = $event" />
         </div>
       </div>
     </div>
@@ -75,8 +74,8 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import BookList from '@/components/BookList.vue'
 import BookReader from '@/components/BookReader.vue'
+import LibraryHome from '@/components/LibraryHome.vue'
 import ProblemList from '@/components/ProblemList.vue'
 import ProblemReader from '@/components/ProblemReader.vue'
 import SystemConfig from '@/components/SystemConfig.vue'
@@ -96,37 +95,52 @@ const currentProblem = ref<Problem | null>(null)
 
 // UI 状态持久化
 const STORAGE_KEYS = {
-  SHOW_BOOK_SIDEBAR: 'library-show-book-sidebar',
   SHOW_PROBLEM_SIDEBAR: 'library-show-problem-sidebar'
 }
 
 // 从 localStorage 恢复侧边栏状态
 function loadSidebarState() {
   try {
-    const savedShowBookSidebar = localStorage.getItem(STORAGE_KEYS.SHOW_BOOK_SIDEBAR)
     const savedShowProblemSidebar = localStorage.getItem(STORAGE_KEYS.SHOW_PROBLEM_SIDEBAR)
     return {
-      showBookSidebar: savedShowBookSidebar !== 'false', // 默认 true
       showProblemSidebar: savedShowProblemSidebar !== 'false' // 默认 true
     }
   } catch (error) {
     console.error('加载侧边栏状态失败:', error)
-    return { showBookSidebar: true, showProblemSidebar: true }
+    return { showProblemSidebar: true }
   }
 }
 
 const sidebarState = loadSidebarState()
-const showBookSidebar = ref(sidebarState.showBookSidebar)
 const showProblemSidebar = ref(sidebarState.showProblemSidebar)
+const showHome = ref(true)
+const readerImmersive = ref(false)
 
-// 保存侧边栏状态
-function saveShowBookSidebar(value: boolean) {
-  showBookSidebar.value = value
-  try {
-    localStorage.setItem(STORAGE_KEYS.SHOW_BOOK_SIDEBAR, value.toString())
-  } catch (error) {
-    console.error('保存图书侧边栏状态失败:', error)
+async function openLibrary(category = '') {
+  readerImmersive.value = false
+  showHome.value = true
+  bookStore.setSelectedCategory(category)
+  await bookStore.fetchCategories()
+  await bookStore.fetchBooks(category || undefined)
+}
+
+async function openCategory(category: string) {
+  await openLibrary(category)
+}
+
+async function openBook(
+  bookId: number,
+  showBookmarks: boolean,
+  jump?: { page?: number | null; position?: string | null; chapter?: string | null; query?: string }
+) {
+  if (showBookmarks) {
+    localStorage.setItem('library-show-bookmarks', 'true')
   }
+  if (jump) {
+    localStorage.setItem('library-reader-jump', JSON.stringify({ bookId, ...jump }))
+  }
+  showHome.value = false
+  await bookStore.fetchBook(bookId)
 }
 
 function saveShowProblemSidebar(value: boolean) {
@@ -159,20 +173,6 @@ onMounted(async () => {
     console.error('加载配置失败:', error)
   }
   
-  // 恢复上次的状态
-  try {
-    // 先加载图书列表和分类
-    await bookStore.fetchBooks()
-    await bookStore.fetchCategories()
-    // 恢复上次选中的分类
-    if (bookStore.selectedCategory) {
-      await bookStore.fetchBooks(bookStore.selectedCategory)
-    }
-    // 恢复上次阅读的图书
-    await bookStore.restoreLastBook()
-  } catch (error) {
-    console.error('恢复状态失败:', error)
-  }
 })
 </script>
 
@@ -187,7 +187,7 @@ onMounted(async () => {
 
 .top-toolbar {
   position: absolute;
-  top: 80px;
+  top: 12px;
   right: 16px;
   z-index: 100;
   display: flex;
@@ -262,10 +262,10 @@ onMounted(async () => {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
 }
 
+.sidebar-toggle-btn.active,
 .sidebar-toggle-btn:hover {
   background: rgba(66, 185, 131, 1);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
-  transform: translateY(-2px);
 }
 
 .sidebar-toggle-btn svg {

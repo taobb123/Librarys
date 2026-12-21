@@ -2,8 +2,18 @@
 图书相关API
 """
 from flask import Blueprint, jsonify, request, send_file
-from backend.models.book_model import get_all_books, get_books_by_category, get_book_by_id, scan_books_directory, delete_book, get_favorited_books, toggle_favorite, is_favorited
-from backend.models.bookmark_model import add_bookmark, get_bookmarks_by_book, update_bookmark, delete_bookmark
+from backend.models.book_model import get_all_books, get_books_by_category, get_book_by_id, scan_books_directory, delete_book, get_favorited_books, toggle_favorite, is_favorited, import_book_file, update_book_metadata, get_all_tags, search_library
+from backend.models.bookmark_model import add_bookmark, get_bookmarks_by_book, update_bookmark, delete_bookmark, list_bookmark_excerpts
+from backend.models.note_model import add_note, get_notes_by_book, delete_note
+from backend.models.progress_model import get_reading_progress, save_reading_progress, delete_reading_progress, list_recent_reading, add_reading_seconds, reading_stats
+from backend.models.cover_model import get_book_cover
+from backend.models.text_index_model import (
+    ensure_book_indexed,
+    index_status,
+    search_notes,
+    search_passages,
+    start_background_index,
+)
 from backend.config import Config
 import os
 
@@ -28,6 +38,9 @@ def list_books():
         books = get_books_by_category(category)
     else:
         books = get_all_books()
+    tag = (request.args.get('tag') or '').strip()
+    if tag:
+        books = [book for book in books if tag in (book.get('tags') or [])]
     return jsonify({'success': True, 'data': books})
 
 @books_bp.route('/categories', methods=['GET'])
@@ -36,6 +49,101 @@ def get_categories():
     from backend.models.book_model import get_categories
     categories = get_categories()
     return jsonify({'success': True, 'data': categories})
+
+@books_bp.route('/home', methods=['GET'])
+def library_home():
+    """首页：继续阅读、最近阅读、书签摘录和分类数量。"""
+    from backend.models.book_model import get_categories
+    from backend.models.library_db import get_library_connection
+    recent = list_recent_reading(limit=12)
+    categories = get_categories()
+    stats = reading_stats()
+    conn = get_library_connection()
+    try:
+        book_count = conn.execute('SELECT COUNT(*) AS n FROM books').fetchone()['n']
+    finally:
+        conn.close()
+    return jsonify({
+        'success': True,
+        'data': {
+            'book_count': book_count,
+            'favorite_count': stats['favorite_count'],
+            'reading_count': stats['reading_count'],
+            'reading_seconds': stats['reading_seconds'],
+            'categories': categories,
+            'continue_reading': recent[0] if recent else None,
+            'recent_reading': recent,
+            'bookmarks': list_bookmark_excerpts(limit=20),
+        },
+    })
+
+
+@books_bp.route('/search', methods=['GET'])
+def search_books():
+    """搜索书名、作者、分类、标签、笔记和正文。"""
+    query = request.args.get('q', '')
+    start_background_index()
+    return jsonify({
+        'success': True,
+        'data': {
+            'books': search_library(query),
+            'passages': search_passages(query),
+            'notes': search_notes(query),
+            'index': index_status(),
+        },
+    })
+
+
+@books_bp.route('/index-status', methods=['GET'])
+def get_index_status():
+    """正文索引进度。"""
+    start_background_index()
+    return jsonify({'success': True, 'data': index_status()})
+
+
+@books_bp.route('/<int:book_id>/passages', methods=['GET'])
+def search_book_passages(book_id):
+    """在一本书的正文里搜索，并带回相关笔记。"""
+    if not get_book_by_id(book_id):
+        return jsonify({'success': False, 'message': '图书不存在'}), 404
+    query = request.args.get('q', '')
+    indexed = ensure_book_indexed(book_id)
+    return jsonify({
+        'success': True,
+        'data': {
+            'passages': search_passages(query, book_id=book_id),
+            'index': indexed,
+        },
+    })
+
+
+@books_bp.route('/tags', methods=['GET'])
+def list_tags():
+    """获取标签及对应图书数量"""
+    return jsonify({'success': True, 'data': get_all_tags()})
+
+
+@books_bp.route('/<int:book_id>', methods=['PUT'])
+def update_book(book_id):
+    """更新图书元数据、标签和收藏状态"""
+    if not get_book_by_id(book_id):
+        return jsonify({'success': False, 'message': '图书不存在'}), 404
+    data = request.get_json(silent=True) or {}
+    fields = {}
+    for key in ('title', 'author', 'country', 'year', 'publisher', 'isbn', 'language', 'description', 'category'):
+        if key in data:
+            fields[key] = data[key]
+    try:
+        book = update_book_metadata(
+            book_id,
+            fields,
+            tags=data.get('tags') if 'tags' in data else None,
+            favorited=data.get('favorited') if 'favorited' in data else None,
+        )
+    except ValueError as exc:
+        return jsonify({'success': False, 'message': str(exc)}), 400
+    return jsonify({'success': True, 'data': book, 'message': '资料已保存'})
+
 
 @books_bp.route('/<int:book_id>', methods=['GET'])
 def get_book(book_id):
@@ -250,6 +358,7 @@ def scan_books():
         # 检查是否启用更新模式
         update_mode = request.get_json().get('update', False) if request.is_json else False
         result = scan_books_directory(Config.BOOKS_PATH, update_existing=update_mode)
+        start_background_index()
         
         # 确保返回的是字典格式
         if not isinstance(result, dict):
@@ -259,6 +368,7 @@ def scan_books():
         result.setdefault('added', 0)
         result.setdefault('updated', 0)
         result.setdefault('deleted', 0)
+        result.setdefault('skipped_duplicates', 0)
         result.setdefault('total', result.get('added', 0) + result.get('updated', 0) + result.get('deleted', 0))
         
         message = f"扫描完成：新增 {result.get('added', 0)} 本"
@@ -266,6 +376,8 @@ def scan_books():
             message += f"，更新 {result.get('updated', 0)} 本"
         if result.get('deleted', 0) > 0:
             message += f"，删除 {result.get('deleted', 0)} 本"
+        if result.get('skipped_duplicates', 0) > 0:
+            message += f"，跳过重复 {result.get('skipped_duplicates', 0)} 本"
         
         return jsonify({
             'success': True,
@@ -281,6 +393,44 @@ def scan_books():
             'message': f'扫描失败：{str(e)}',
             'error': str(e)
         }), 500
+
+@books_bp.route('/import', methods=['POST'])
+def import_book():
+    """导入一本图书文件。内容相同的文件不会重复入库。"""
+    upload = request.files.get('file')
+    if not upload or not upload.filename:
+        return jsonify({'success': False, 'message': '请选择要导入的文件'}), 400
+
+    category = request.form.get('category') or None
+    temp_dir = os.path.join(Config.DATA_DIR, 'imports')
+    os.makedirs(temp_dir, exist_ok=True)
+    temp_path = os.path.join(temp_dir, f'import-{os.getpid()}-{os.urandom(4).hex()}')
+    try:
+        upload.save(temp_path)
+        result = import_book_file(
+            temp_path,
+            Config.BOOKS_PATH,
+            original_name=upload.filename,
+            category=category,
+        )
+        if result.get('book') and not result.get('duplicate'):
+            start_background_index()
+        return jsonify({
+            'success': True,
+            'message': result['message'],
+            'data': result,
+        })
+    except ValueError as exc:
+        return jsonify({'success': False, 'message': str(exc)}), 400
+    except Exception as exc:
+        return jsonify({'success': False, 'message': f'导入失败：{exc}'}), 500
+    finally:
+        if os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+
 
 @books_bp.route('/<int:book_id>/open-location', methods=['POST'])
 def open_file_location(book_id):
@@ -319,6 +469,58 @@ def open_file_location(book_id):
     except Exception as e:
         return jsonify({'success': False, 'message': f'打开文件位置失败: {str(e)}'}), 500
 
+@books_bp.route('/<int:book_id>/cover', methods=['GET'])
+def get_cover(book_id):
+    """返回已缓存或从 EPUB 提取的封面。PDF 封面由前端绘制。"""
+    if not get_book_by_id(book_id):
+        return jsonify({'success': False, 'message': '图书不存在'}), 404
+    path, mime = get_book_cover(book_id)
+    if not path:
+        return jsonify({'success': False, 'message': '没有封面'}), 404
+    return send_file(path, mimetype=mime, conditional=True)
+
+
+@books_bp.route('/<int:book_id>/reading-time', methods=['POST'])
+def add_reading_time(book_id):
+    """累加阅读时长"""
+    data = request.get_json(silent=True) or {}
+    try:
+        total = add_reading_seconds(book_id, data.get('seconds'))
+    except ValueError as exc:
+        return jsonify({'success': False, 'message': str(exc)}), 400
+    if total is None:
+        return jsonify({'success': False, 'message': '图书不存在'}), 404
+    return jsonify({'success': True, 'data': {'reading_seconds': total}})
+
+
+@books_bp.route('/<int:book_id>/progress', methods=['GET'])
+def get_progress(book_id):
+    """获取图书阅读进度"""
+    if not get_book_by_id(book_id):
+        return jsonify({'success': False, 'message': '图书不存在'}), 404
+    return jsonify({'success': True, 'data': get_reading_progress(book_id)})
+
+
+@books_bp.route('/<int:book_id>/progress', methods=['PUT'])
+def save_progress(book_id):
+    """保存图书阅读进度"""
+    data = request.get_json(silent=True) or {}
+    try:
+        saved = save_reading_progress(book_id, data)
+    except ValueError as exc:
+        return jsonify({'success': False, 'message': str(exc)}), 400
+    if not saved:
+        return jsonify({'success': False, 'message': '图书不存在'}), 404
+    return jsonify({'success': True, 'data': saved})
+
+
+@books_bp.route('/<int:book_id>/progress', methods=['DELETE'])
+def delete_progress(book_id):
+    """删除图书阅读进度"""
+    delete_reading_progress(book_id)
+    return jsonify({'success': True, 'message': '进度已删除'})
+
+
 @books_bp.route('/<int:book_id>/bookmarks', methods=['GET'])
 def get_bookmarks(book_id):
     """获取图书的书签列表"""
@@ -333,9 +535,46 @@ def create_bookmark(book_id):
         book_id=book_id,
         page_number=data.get('page_number'),
         position=data.get('position'),
-        note=data.get('note')
+        note=data.get('note'),
+        chapter=data.get('chapter'),
     )
     return jsonify({'success': True, 'data': bookmark})
+
+@books_bp.route('/<int:book_id>/notes', methods=['GET'])
+def get_notes(book_id):
+    """获取图书笔记"""
+    if not get_book_by_id(book_id):
+        return jsonify({'success': False, 'message': '图书不存在'}), 404
+    return jsonify({'success': True, 'data': get_notes_by_book(book_id)})
+
+
+@books_bp.route('/<int:book_id>/notes', methods=['POST'])
+def create_note(book_id):
+    """创建笔记：摘录和自己的理解分开保存"""
+    data = request.get_json(silent=True) or {}
+    try:
+        note = add_note(
+            book_id=book_id,
+            content=data.get('content'),
+            excerpt=data.get('excerpt'),
+            page_number=data.get('page_number'),
+            chapter=data.get('chapter'),
+            position=data.get('position'),
+        )
+    except ValueError as exc:
+        return jsonify({'success': False, 'message': str(exc)}), 400
+    if not note:
+        return jsonify({'success': False, 'message': '图书不存在'}), 404
+    return jsonify({'success': True, 'data': note})
+
+
+@books_bp.route('/notes/<int:note_id>', methods=['DELETE'])
+def delete_note_api(note_id):
+    """删除笔记"""
+    if delete_note(note_id):
+        return jsonify({'success': True, 'message': '删除成功'})
+    return jsonify({'success': False, 'message': '删除失败'}), 404
+
 
 @books_bp.route('/bookmarks/<int:bookmark_id>', methods=['PUT'])
 def update_bookmark_api(bookmark_id):

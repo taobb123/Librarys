@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { Book, Category, Bookmark } from '@/api/books'
+import type { Book, BookDetails, Category, Bookmark, ReadingNote } from '@/api/books'
 import * as bookApi from '@/api/books'
 import { removeReadingPosition } from '@/utils/readingProgress'
 
@@ -31,6 +31,7 @@ export const useBookStore = defineStore('book', () => {
   const categories = ref<Category>({})
   const currentBook = ref<Book | null>(null)
   const bookmarks = ref<Bookmark[]>([])
+  const notes = ref<ReadingNote[]>([])
   const selectedCategory = ref<string>(loadFromStorage().selectedCategory)
   const loading = ref(false)
 
@@ -79,6 +80,7 @@ export const useBookStore = defineStore('book', () => {
     try {
       currentBook.value = await bookApi.getBook(bookId)
       await fetchBookmarks(bookId)
+      await fetchNotes(bookId)
       // 保存当前图书ID到 localStorage
       try {
         localStorage.setItem(STORAGE_KEYS.CURRENT_BOOK_ID, bookId.toString())
@@ -131,15 +133,68 @@ export const useBookStore = defineStore('book', () => {
     }
   }
 
-  async function addBookmark(data: { page_number?: number; position?: string; note?: string }) {
+  async function saveBookDetails(bookId: number, data: BookDetails) {
+    const book = await bookApi.updateBook(bookId, data)
+    if (currentBook.value?.id === bookId) {
+      currentBook.value = book
+    }
+    await fetchBooks(selectedCategory.value || undefined)
+    await fetchCategories()
+    return book
+  }
+
+  async function importBook(file: File) {
+    loading.value = true
+    try {
+      const result = await bookApi.importBook(file)
+      await fetchBooks()
+      await fetchCategories()
+      return result
+    } catch (error) {
+      console.error('导入图书失败:', error)
+      throw error
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function fetchNotes(bookId: number) {
+    try {
+      notes.value = await bookApi.getNotes(bookId)
+    } catch (error) {
+      console.error('获取笔记失败:', error)
+      notes.value = []
+    }
+  }
+
+  async function addBookmark(data: { page_number?: number; position?: string; note?: string; chapter?: string }) {
     if (!currentBook.value) return
     try {
       const bookmark = await bookApi.createBookmark(currentBook.value.id, data)
       bookmarks.value.unshift(bookmark)
+      return bookmark
     } catch (error) {
       console.error('添加书签失败:', error)
       throw error
     }
+  }
+
+  async function addNote(data: {
+    content: string
+    excerpt?: string
+    page_number?: number
+    chapter?: string
+    position?: string
+  }) {
+    if (!currentBook.value) return
+    const note = await bookApi.createNote(currentBook.value.id, data)
+    notes.value.unshift(note)
+    return note
+  }
+
+  async function removeNote(noteId: number) {
+    await bookApi.deleteNote(noteId)
+    notes.value = notes.value.filter((note) => note.id !== noteId)
   }
 
   async function removeBookmark(bookmarkId: number) {
@@ -155,6 +210,7 @@ export const useBookStore = defineStore('book', () => {
   function clearCurrentBook() {
     currentBook.value = null
     bookmarks.value = []
+    notes.value = []
     // 清除 localStorage 中的当前图书ID
     try {
       localStorage.removeItem(STORAGE_KEYS.CURRENT_BOOK_ID)
@@ -213,6 +269,7 @@ export const useBookStore = defineStore('book', () => {
     categories,
     currentBook,
     bookmarks,
+    notes,
     selectedCategory,
     loading,
     // 计算属性
@@ -223,10 +280,15 @@ export const useBookStore = defineStore('book', () => {
     fetchCategories,
     fetchBook,
     fetchBookmarks,
+    fetchNotes,
     setSelectedCategory,
     scanBooks,
+    importBook,
+    saveBookDetails,
     addBookmark,
     removeBookmark,
+    addNote,
+    removeNote,
     clearCurrentBook,
     restoreLastBook,
     toggleFavorite,

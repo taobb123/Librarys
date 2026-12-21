@@ -214,7 +214,7 @@ const emit = defineEmits<{
 }
 
 .problem-header {
-  padding: 20px 24px;
+  padding: 20px 156px 20px 24px;
   border-bottom: 1px solid #eee;
   display: flex;
   justify-content: space-between;

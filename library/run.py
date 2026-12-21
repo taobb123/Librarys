@@ -13,8 +13,16 @@ sys.path.insert(0, project_root)
 if __name__ == '__main__':
     from backend.app import app
     
-    # 初始化数据库
-    print("正在初始化数据库...")
+    # 初始化图书 SQLite。问题模块仍使用 MySQL，失败时不影响图书库。
+    print("正在初始化图书数据库...")
+    try:
+        from backend.models.library_db import init_library_database, migrate_books_from_mysql_if_empty
+        init_library_database()
+        migrate_books_from_mysql_if_empty()
+    except Exception as e:
+        print(f"图书数据库初始化失败：{str(e)}")
+
+    print("正在初始化 MySQL...")
     try:
         from backend.models.db import init_database
         init_database()
