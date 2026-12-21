@@ -400,10 +400,17 @@ def _like_pattern(query):
     return f'%{escaped}%'
 
 
-def search_library(query, limit=40):
+SEARCH_SCOPES = {'title', 'author', 'category', 'tag', 'note', 'passage'}
+
+
+def search_library(query, limit=40, scope=None):
     """搜索书名、作者、分类、标签和阅读笔记。不搜索正文。"""
     text = (query or '').strip()
     if not text:
+        return []
+    if scope and scope not in SEARCH_SCOPES:
+        raise ValueError('不支持的搜索范围')
+    if scope == 'passage':
         return []
     pattern = _like_pattern(text)
     needle = text.lower()
@@ -421,61 +428,72 @@ def search_library(query, limit=40):
 
     conn = get_library_connection()
     try:
-        rows = conn.execute(f"""
-            SELECT {BOOK_COLUMNS}
-            FROM books
-            WHERE title LIKE ? ESCAPE '\\'
-               OR IFNULL(author, '') LIKE ? ESCAPE '\\'
-               OR IFNULL(category, '') LIKE ? ESCAPE '\\'
-            ORDER BY title
-            LIMIT ?
-        """, (pattern, pattern, pattern, limit)).fetchall()
-        for book in _attach_tags(rows_to_dicts(rows)):
-            if needle in (book.get('title') or '').lower():
-                match = '书名'
-            elif needle in (book.get('author') or '').lower():
-                match = '作者'
-            else:
-                match = '分类'
-            add_book(book, match)
+        if scope in (None, 'title', 'author', 'category'):
+            field_sql = {
+                'title': "title LIKE ? ESCAPE '\\'",
+                'author': "IFNULL(author, '') LIKE ? ESCAPE '\\'",
+                'category': "IFNULL(category, '') LIKE ? ESCAPE '\\'",
+            }.get(scope, """
+                title LIKE ? ESCAPE '\\'
+                OR IFNULL(author, '') LIKE ? ESCAPE '\\'
+                OR IFNULL(category, '') LIKE ? ESCAPE '\\'
+            """)
+            params = (pattern, limit) if scope else (pattern, pattern, pattern, limit)
+            rows = conn.execute(f"""
+                SELECT {BOOK_COLUMNS}
+                FROM books
+                WHERE {field_sql}
+                ORDER BY title
+                LIMIT ?
+            """, params).fetchall()
+            for book in _attach_tags(rows_to_dicts(rows)):
+                if scope == 'title' or (scope is None and needle in (book.get('title') or '').lower()):
+                    match = '书名'
+                elif scope == 'author' or (scope is None and needle in (book.get('author') or '').lower()):
+                    match = '作者'
+                else:
+                    match = '分类'
+                add_book(book, match)
 
-        tag_rows = conn.execute(f"""
-            SELECT books.id
-            FROM books
-            JOIN book_tags ON book_tags.book_id = books.id
-            JOIN tags ON tags.id = book_tags.tag_id
-            WHERE tags.name LIKE ? ESCAPE '\\'
-            ORDER BY books.title
-            LIMIT ?
-        """, (pattern, limit)).fetchall()
-        for row in tag_rows:
-            book = get_book_by_id(row['id'])
-            if book:
-                add_book(book, '标签')
+        if scope in (None, 'tag'):
+            tag_rows = conn.execute(f"""
+                SELECT books.id
+                FROM books
+                JOIN book_tags ON book_tags.book_id = books.id
+                JOIN tags ON tags.id = book_tags.tag_id
+                WHERE tags.name LIKE ? ESCAPE '\\'
+                ORDER BY books.title
+                LIMIT ?
+            """, (pattern, limit)).fetchall()
+            for row in tag_rows:
+                book = get_book_by_id(row['id'])
+                if book:
+                    add_book(book, '标签')
 
-        note_rows = conn.execute("""
-            SELECT book_id, snippet FROM (
-                SELECT bookmarks.book_id AS book_id, bookmarks.note AS snippet, bookmarks.created_at AS created_at
-                FROM bookmarks
-                WHERE IFNULL(bookmarks.note, '') LIKE ? ESCAPE '\\'
-                UNION ALL
-                SELECT notes.book_id AS book_id,
-                       CASE
-                         WHEN IFNULL(notes.excerpt, '') LIKE ? ESCAPE '\\' THEN notes.excerpt
-                         ELSE notes.content
-                       END AS snippet,
-                       notes.created_at AS created_at
-                FROM notes
-                WHERE IFNULL(notes.content, '') LIKE ? ESCAPE '\\'
-                   OR IFNULL(notes.excerpt, '') LIKE ? ESCAPE '\\'
-            )
-            ORDER BY created_at DESC
-            LIMIT ?
-        """, (pattern, pattern, pattern, pattern, limit)).fetchall()
-        for row in note_rows:
-            book = get_book_by_id(row['book_id'])
-            if book:
-                add_book(book, '笔记', row['snippet'])
+        if scope in (None, 'note'):
+            note_rows = conn.execute("""
+                SELECT book_id, snippet FROM (
+                    SELECT bookmarks.book_id AS book_id, bookmarks.note AS snippet, bookmarks.created_at AS created_at
+                    FROM bookmarks
+                    WHERE IFNULL(bookmarks.note, '') LIKE ? ESCAPE '\\'
+                    UNION ALL
+                    SELECT notes.book_id AS book_id,
+                           CASE
+                             WHEN IFNULL(notes.excerpt, '') LIKE ? ESCAPE '\\' THEN notes.excerpt
+                             ELSE notes.content
+                           END AS snippet,
+                           notes.created_at AS created_at
+                    FROM notes
+                    WHERE IFNULL(notes.content, '') LIKE ? ESCAPE '\\'
+                       OR IFNULL(notes.excerpt, '') LIKE ? ESCAPE '\\'
+                )
+                ORDER BY created_at DESC
+                LIMIT ?
+            """, (pattern, pattern, pattern, pattern, limit)).fetchall()
+            for row in note_rows:
+                book = get_book_by_id(row['book_id'])
+                if book:
+                    add_book(book, '笔记', row['snippet'])
     finally:
         conn.close()
     return results

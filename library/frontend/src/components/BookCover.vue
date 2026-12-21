@@ -9,12 +9,8 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
-import { getBookCoverUrl, getBookFileUrl } from '@/api/books'
-import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist'
-import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-
-GlobalWorkerOptions.workerSrc = pdfWorker
+import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { resolveCoverBlob } from '@/utils/coverCache'
 
 const props = defineProps<{
   bookId: number
@@ -24,39 +20,31 @@ const props = defineProps<{
 
 const src = ref('')
 const formatLabel = (props.format || '书').slice(0, 4).toUpperCase()
+let objectUrl = ''
+let loadToken = 0
+
+function revokeObjectUrl() {
+  if (!objectUrl) return
+  URL.revokeObjectURL(objectUrl)
+  objectUrl = ''
+}
 
 async function loadCover() {
+  const token = ++loadToken
   src.value = ''
-  const coverUrl = getBookCoverUrl(props.bookId)
-  try {
-    const response = await fetch(coverUrl)
-    if (response.ok) {
-      const blob = await response.blob()
-      src.value = URL.createObjectURL(blob)
-      return
-    }
-  } catch {
-    // 没有现成封面时继续尝试绘制 PDF 第一页
-  }
-
-  if ((props.format || '').toLowerCase() !== 'pdf') return
-  try {
-    const doc = await getDocument({ url: getBookFileUrl(props.bookId) }).promise
-    const page = await doc.getPage(1)
-    const viewport = page.getViewport({ scale: 0.35 })
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.floor(viewport.width)
-    canvas.height = Math.floor(viewport.height)
-    await page.render({ canvas, viewport }).promise
-    src.value = canvas.toDataURL('image/jpeg', 0.82)
-    await doc.destroy()
-  } catch (error) {
-    console.error('绘制封面失败:', error)
-  }
+  revokeObjectUrl()
+  const blob = await resolveCoverBlob(props.bookId, props.format)
+  if (token !== loadToken || !blob) return
+  objectUrl = URL.createObjectURL(blob)
+  src.value = objectUrl
 }
 
 onMounted(loadCover)
 watch(() => props.bookId, loadCover)
+onUnmounted(() => {
+  loadToken += 1
+  revokeObjectUrl()
+})
 </script>
 
 <style scoped>

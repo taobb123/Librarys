@@ -121,7 +121,9 @@ async function openLibrary(category = '') {
   showHome.value = true
   bookStore.setSelectedCategory(category)
   await bookStore.fetchCategories()
-  await bookStore.fetchBooks(category || undefined)
+  if (!bookStore.books.length) {
+    await bookStore.fetchBooks()
+  }
 }
 
 async function openCategory(category: string) {

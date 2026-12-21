@@ -2,7 +2,7 @@
 图书相关API
 """
 from flask import Blueprint, jsonify, request, send_file
-from backend.models.book_model import get_all_books, get_books_by_category, get_book_by_id, scan_books_directory, delete_book, get_favorited_books, toggle_favorite, is_favorited, import_book_file, update_book_metadata, get_all_tags, search_library
+from backend.models.book_model import get_all_books, get_books_by_category, get_book_by_id, scan_books_directory, delete_book, get_favorited_books, toggle_favorite, is_favorited, import_book_file, update_book_metadata, get_all_tags, search_library, SEARCH_SCOPES
 from backend.models.bookmark_model import add_bookmark, get_bookmarks_by_book, update_bookmark, delete_bookmark, list_bookmark_excerpts
 from backend.models.note_model import add_note, get_notes_by_book, delete_note
 from backend.models.progress_model import get_reading_progress, save_reading_progress, delete_reading_progress, list_recent_reading, add_reading_seconds, reading_stats
@@ -80,15 +80,28 @@ def library_home():
 
 @books_bp.route('/search', methods=['GET'])
 def search_books():
-    """搜索书名、作者、分类、标签、笔记和正文。"""
+    """按指定范围搜索。未指定范围时保持原来的全库搜索。"""
     query = request.args.get('q', '')
-    start_background_index()
+    scope = (request.args.get('scope') or '').strip() or None
+    if scope and scope not in SEARCH_SCOPES:
+        return jsonify({'success': False, 'message': '不支持的搜索范围'}), 400
+
+    books = []
+    passages = []
+    notes = []
+    if scope in (None, 'title', 'author', 'category', 'tag', 'note'):
+        books = search_library(query, scope=scope)
+    if scope in (None, 'passage'):
+        start_background_index()
+        passages = search_passages(query)
+    if scope in (None, 'note'):
+        notes = search_notes(query)
     return jsonify({
         'success': True,
         'data': {
-            'books': search_library(query),
-            'passages': search_passages(query),
-            'notes': search_notes(query),
+            'books': books,
+            'passages': passages,
+            'notes': notes,
             'index': index_status(),
         },
     })
@@ -471,13 +484,15 @@ def open_file_location(book_id):
 
 @books_bp.route('/<int:book_id>/cover', methods=['GET'])
 def get_cover(book_id):
-    """返回已缓存或从 EPUB 提取的封面。PDF 封面由前端绘制。"""
+    """返回已缓存封面。没有缓存时从 EPUB 提取，或绘制 PDF 第一页。"""
     if not get_book_by_id(book_id):
         return jsonify({'success': False, 'message': '图书不存在'}), 404
     path, mime = get_book_cover(book_id)
     if not path:
         return jsonify({'success': False, 'message': '没有封面'}), 404
-    return send_file(path, mimetype=mime, conditional=True)
+    response = send_file(path, mimetype=mime, conditional=True)
+    response.headers['Cache-Control'] = 'public, max-age=86400'
+    return response
 
 
 @books_bp.route('/<int:book_id>/reading-time', methods=['POST'])

@@ -40,9 +40,8 @@ export const useBookStore = defineStore('book', () => {
     if (!selectedCategory.value) {
       return books.value
     }
-    // 如果选择的是"收藏"分类，后端已经返回了收藏的图书，直接返回
     if (selectedCategory.value === '收藏') {
-      return books.value
+      return books.value.filter(book => book.favorited_at)
     }
     return books.value.filter(book => book.category === selectedCategory.value)
   })
@@ -52,10 +51,11 @@ export const useBookStore = defineStore('book', () => {
   })
 
   // 方法
-  async function fetchBooks(category?: string) {
+  async function fetchBooks(_category?: string) {
     loading.value = true
     try {
-      books.value = await bookApi.getBooks(category)
+      // 始终拉取完整书目，分类切换只做本地筛选，避免反复请求列表和封面
+      books.value = await bookApi.getBooks()
     } catch (error) {
       console.error('获取图书列表失败:', error)
       // 不抛出错误，保持空数组

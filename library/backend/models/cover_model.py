@@ -1,10 +1,14 @@
 """
-封面缓存。EPUB 从文件里取封面；PDF 封面由阅读端绘制第一页。
+封面缓存。EPUB 从文件里取封面；PDF 绘制第一页后写入缓存。
 """
 import os
+import threading
 
 from backend.config import Config
 from backend.models.book_model import get_book_by_id
+
+_generation_locks = {}
+_generation_guard = threading.Lock()
 
 
 def _cover_dir():
@@ -36,6 +40,15 @@ def _save_cover(book_id, content, media_type):
     return path, media_type or 'image/jpeg'
 
 
+def _lock_for(book_id):
+    with _generation_guard:
+        lock = _generation_locks.get(book_id)
+        if lock is None:
+            lock = threading.Lock()
+            _generation_locks[book_id] = lock
+        return lock
+
+
 def _epub_cover_bytes(file_path):
     import ebooklib
     from ebooklib import epub
@@ -59,23 +72,51 @@ def _epub_cover_bytes(file_path):
     return None, None
 
 
+def _pdf_cover_bytes(file_path):
+    try:
+        import pymupdf
+    except ImportError:
+        return None, None
+
+    doc = pymupdf.open(file_path)
+    try:
+        if doc.page_count < 1:
+            return None, None
+        page = doc[0]
+        width = max(page.rect.width, 1)
+        scale = 240 / width
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+        return pix.tobytes('jpeg'), 'image/jpeg'
+    finally:
+        doc.close()
+
+
 def get_book_cover(book_id):
     """返回 (文件路径, MIME)。没有可用封面时返回 (None, None)。"""
     cached_path, cached_mime = _cached_cover(book_id)
     if cached_path:
         return cached_path, cached_mime
 
-    book = get_book_by_id(book_id)
-    if not book or not book.get('file_path') or not os.path.isfile(book['file_path']):
-        return None, None
-    if (book.get('file_format') or '').lower() != 'epub':
-        return None, None
+    with _lock_for(book_id):
+        cached_path, cached_mime = _cached_cover(book_id)
+        if cached_path:
+            return cached_path, cached_mime
 
-    try:
-        content, media_type = _epub_cover_bytes(book['file_path'])
-    except Exception as exc:
-        print(f'提取封面失败：{book_id} {exc}')
-        return None, None
-    if not content:
-        return None, None
-    return _save_cover(book_id, content, media_type)
+        book = get_book_by_id(book_id)
+        if not book or not book.get('file_path') or not os.path.isfile(book['file_path']):
+            return None, None
+
+        file_format = (book.get('file_format') or '').lower()
+        try:
+            if file_format == 'epub':
+                content, media_type = _epub_cover_bytes(book['file_path'])
+            elif file_format == 'pdf':
+                content, media_type = _pdf_cover_bytes(book['file_path'])
+            else:
+                return None, None
+        except Exception as exc:
+            print(f'提取封面失败：{book_id} {exc}')
+            return None, None
+        if not content:
+            return None, None
+        return _save_cover(book_id, content, media_type)

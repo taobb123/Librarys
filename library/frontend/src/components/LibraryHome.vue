@@ -9,15 +9,28 @@
 
     <main class="dash-main">
       <div class="dash-toolbar">
-        <label class="search-box">
-          <span class="search-icon" aria-hidden="true">⌕</span>
-          <input
-            v-model="query"
-            type="search"
-            placeholder="搜索书名、作者、分类、标签、笔记或正文"
-            @input="scheduleSearch"
-          />
-        </label>
+        <div class="search-panel">
+          <label class="search-scope">
+            <span>范围</span>
+            <select v-model="searchScope" @change="scheduleSearch">
+              <option value="title">书名</option>
+              <option value="author">作者</option>
+              <option value="category">分类</option>
+              <option value="tag">标签</option>
+              <option value="note">笔记</option>
+              <option value="passage">正文</option>
+            </select>
+          </label>
+          <label class="search-box">
+            <span class="search-icon" aria-hidden="true">⌕</span>
+            <input
+              v-model="query"
+              type="search"
+              :placeholder="searchPlaceholder"
+              @input="scheduleSearch"
+            />
+          </label>
+        </div>
         <div class="library-actions">
           <button type="button" class="action-btn" :disabled="bookStore.loading" @click="fileInput?.click()">
             导入图书
@@ -187,6 +200,7 @@ import {
   type IndexStatus,
   type LibraryHome,
   type LibrarySearchResult,
+  type SearchScope,
   type PassageHit,
   type ReaderJump,
   type ReadingActivity,
@@ -207,6 +221,16 @@ const home = ref<LibraryHome | null>(null)
 const loading = ref(false)
 const error = ref('')
 const query = ref('')
+const searchScope = ref<SearchScope>('title')
+const searchScopeLabels: Record<SearchScope, string> = {
+  title: '书名',
+  author: '作者',
+  category: '分类',
+  tag: '标签',
+  note: '笔记',
+  passage: '正文',
+}
+const searchPlaceholder = computed(() => `按${searchScopeLabels[searchScope.value]}搜索`)
 const results = ref<LibrarySearchResult>({
   books: [],
   passages: [],
@@ -219,14 +243,19 @@ const hasResults = computed(() => {
   return results.value.books.length + results.value.passages.length + results.value.notes.length > 0
 })
 const indexHint = computed(() => {
+  const label = searchScopeLabels[searchScope.value]
+  if (searchScope.value !== 'passage') {
+    return `当前按${label}搜索。`
+  }
   const status = results.value.index.total ? results.value.index : indexStatus.value
-  if (!status || !status.total) return '可搜索书名、作者、分类、标签、笔记和正文。'
+  if (!status || !status.total) return '当前按正文搜索。'
   if (status.pending > 0) {
     return `正在建立正文索引：${status.indexed} / ${status.total}。已完成的书可以按原文搜索。`
   }
-  return '可搜索书名、作者、分类、标签、笔记和正文。'
+  return '当前按正文搜索。'
 })
 let searchTimer: ReturnType<typeof setTimeout> | null = null
+let searchSeq = 0
 
 const durationLabel = computed(() => formatDuration(home.value?.reading_seconds || 0))
 
@@ -280,6 +309,7 @@ function scheduleSearch() {
   if (searchTimer) clearTimeout(searchTimer)
   const text = query.value.trim()
   if (!text) {
+    searchSeq += 1
     results.value = {
       books: [],
       passages: [],
@@ -311,11 +341,16 @@ function openPassage(item: PassageHit) {
 
 async function runSearch() {
   const text = query.value.trim()
+  const scope = searchScope.value
   if (!text) return
+  const seq = ++searchSeq
   try {
-    results.value = await searchLibrary(text)
-    indexStatus.value = results.value.index
+    const data = await searchLibrary(text, scope)
+    if (seq !== searchSeq) return
+    results.value = data
+    indexStatus.value = data.index
   } catch (err: any) {
+    if (seq !== searchSeq) return
     error.value = err?.response?.data?.message || err?.message || '搜索失败'
     results.value = {
       books: [],
@@ -324,7 +359,7 @@ async function runSearch() {
       index: results.value.index,
     }
   } finally {
-    searching.value = false
+    if (seq === searchSeq) searching.value = false
   }
 }
 
@@ -388,8 +423,10 @@ async function showCatalog(filter: 'home' | 'all' | 'favorite') {
   query.value = ''
   const category = filter === 'favorite' ? '收藏' : ''
   bookStore.setSelectedCategory(category)
-  await bookStore.fetchCategories()
-  await bookStore.fetchBooks(category || undefined)
+  if (!bookStore.books.length) {
+    await bookStore.fetchCategories()
+    await bookStore.fetchBooks()
+  }
   await nextTick()
   if (filter === 'home') {
     document.querySelector('.dash-main')?.scrollTo({ top: 0, behavior: 'smooth' })
@@ -459,6 +496,37 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+}
+
+.search-panel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.search-scope {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 0 10px 0 12px;
+  border: 1px solid #e0d6c8;
+  border-radius: 999px;
+  background: white;
+  color: #74695d;
+  font-size: 13px;
+}
+
+.search-scope select {
+  border: 0;
+  outline: none;
+  height: 42px;
+  font: inherit;
+  color: #2b2723;
+  background: transparent;
+  cursor: pointer;
 }
 
 .search-box {
@@ -711,7 +779,8 @@ button.stat {
     grid-template-columns: 1fr 1fr;
   }
 
-  .dash-toolbar {
+  .dash-toolbar,
+  .search-panel {
     flex-direction: column;
     align-items: stretch;
   }

@@ -26,6 +26,15 @@
       <span class="catalog-count">{{ displayBooks.length }} 本</span>
     </div>
 
+    <label class="catalog-search">
+      <span class="catalog-search-label">书名</span>
+      <input
+        v-model="titleQuery"
+        type="search"
+        placeholder="按书名搜索"
+      />
+    </label>
+
     <div class="categories">
       <button
         v-for="category in categoryList"
@@ -65,7 +74,7 @@
     <div ref="booksContainer" class="books-container">
       <div v-if="loading && (!books || books.length === 0)" class="loading">加载中...</div>
       <div v-else-if="!displayBooks || displayBooks.length === 0" class="empty">
-        {{ selectedTag ? '这个标签下暂无图书' : '暂无图书' }}
+        {{ emptyHint }}
       </div>
       <div v-else class="books">
         <div
@@ -169,6 +178,7 @@ const embedded = computed(() => props.embedded)
 const bookStore = useBookStore()
 
 const selectedTag = ref('')
+const titleQuery = ref('')
 const editingBook = ref<Book | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const booksContainer = ref<HTMLElement | null>(null)
@@ -223,9 +233,13 @@ function getFormatPriority(format: string): number {
 // 显示的图书列表（优先显示搜索结果，并按格式排序）
 const displayBooks = computed(() => {
   const source = filteredBooks.value
-  const booksToShow = selectedTag.value
+  const taggedBooks = selectedTag.value
     ? source.filter((book) => (book.tags || []).includes(selectedTag.value))
     : source
+  const needle = titleQuery.value.trim().toLowerCase()
+  const booksToShow = needle
+    ? taggedBooks.filter((book) => (book.title || '').toLowerCase().includes(needle))
+    : taggedBooks
   
   // 按格式优先级排序，同优先级按标题排序
   return [...booksToShow].sort((a, b) => {
@@ -387,7 +401,7 @@ onMounted(() => {
   observeVisibleCovers()
   if (!bookStore.books.length) {
     bookStore.fetchCategories()
-    bookStore.fetchBooks(bookStore.selectedCategory || undefined)
+    bookStore.fetchBooks()
   }
 })
 
@@ -414,9 +428,14 @@ const availableTags = computed(() => {
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
 })
 
+const emptyHint = computed(() => {
+  if (titleQuery.value.trim()) return '没有找到匹配的书名'
+  if (selectedTag.value) return '这个标签下暂无图书'
+  return '暂无图书'
+})
+
 function selectCategory(category: string) {
   bookStore.setSelectedCategory(category)
-  bookStore.fetchBooks(category || undefined)
   selectedTag.value = ''
 }
 
@@ -530,6 +549,38 @@ async function handleUpdate() {
 .catalog-count {
   color: #74695d;
   font-size: 13px;
+}
+
+.catalog-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 16px 0;
+  padding: 0 12px;
+  border: 1px solid #ddd;
+  border-radius: 999px;
+  background: white;
+}
+
+.book-list.embedded .catalog-search {
+  margin: 12px 0 0;
+  border-color: #e0d6c8;
+}
+
+.catalog-search-label {
+  color: #74695d;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.catalog-search input {
+  flex: 1;
+  border: 0;
+  outline: none;
+  height: 36px;
+  font: inherit;
+  font-size: 13px;
+  background: transparent;
 }
 
 .book-list-header {
