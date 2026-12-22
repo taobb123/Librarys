@@ -183,11 +183,11 @@
 
           <div v-else-if="panelTab === 'notes'" class="panel-body">
             <form class="note-form" @submit.prevent="saveNote">
-              <label>
+              <label class="excerpt-label">
                 摘录
                 <textarea v-model="noteExcerpt" rows="3" placeholder="可选。可先选中正文，再按 Ctrl + N"></textarea>
               </label>
-              <label>
+              <label class="understanding-label">
                 我的理解
                 <textarea
                   ref="noteInput"
@@ -1724,6 +1724,14 @@ async function handleToggleFavorite() {
   color: #5c564c;
 }
 
+.note-form .excerpt-label {
+  color: #9a6b12;
+}
+
+.note-form .understanding-label {
+  color: #2f6f52;
+}
+
 .asset-card {
   position: relative;
   padding: 10px 10px 28px;
@@ -1740,13 +1748,21 @@ async function handleToggleFavorite() {
 
 .excerpt-text {
   margin: 8px 0;
-  color: #5c564c;
+  padding: 6px 8px;
+  border-left: 3px solid #c4922a;
+  border-radius: 0 6px 6px 0;
+  background: #fff6df;
+  color: #8a5a12;
   font-size: 13px;
 }
 
 .note-text {
   margin: 6px 0;
-  color: #2f2a24;
+  padding: 6px 8px;
+  border-left: 3px solid #2f6f52;
+  border-radius: 0 6px 6px 0;
+  background: #eef6f1;
+  color: #245c43;
   font-size: 13px;
 }
 

@@ -28,4 +28,8 @@ class Config:
     # 聚合数据API密钥（用于微信热搜等）
     JUHE_API_KEY = 'd309075150e27978571dcb7d8c48bacc'
     USE_THIRD_PARTY_API = os.getenv('USE_THIRD_PARTY_API', 'false').lower() == 'true'
+    # 暂时停用整个采集平台，启动时不初始化采集器
+    ENABLE_COLLECTION = os.getenv('ENABLE_COLLECTION', 'false').lower() == 'true'
+    # 暂时停用微信热搜采集，启动时不注册该采集器
+    ENABLE_WEIXIN_HOT_COLLECTOR = os.getenv('ENABLE_WEIXIN_HOT_COLLECTOR', 'false').lower() == 'true'
 

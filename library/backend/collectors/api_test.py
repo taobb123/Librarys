@@ -265,16 +265,20 @@ def test_all_platforms() -> Dict:
     time.sleep(1)
     
     # 测试微信热搜
-    print("\n[API测试] ========== 测试微信热搜API ==========")
-    weixin_result = test_weixin_hot_api()
-    results['platforms']['微信热搜'] = weixin_result
-    results['summary']['total_platforms'] += 1
-    if weixin_result['overall_status'] == 'available':
-        results['summary']['available_platforms'] += 1
-    elif weixin_result['overall_status'] == 'partial':
-        results['summary']['partial_platforms'] += 1
+    from backend.config import Config
+    if Config.ENABLE_WEIXIN_HOT_COLLECTOR:
+        print("\n[API测试] ========== 测试微信热搜API ==========")
+        weixin_result = test_weixin_hot_api()
+        results['platforms']['微信热搜'] = weixin_result
+        results['summary']['total_platforms'] += 1
+        if weixin_result['overall_status'] == 'available':
+            results['summary']['available_platforms'] += 1
+        elif weixin_result['overall_status'] == 'partial':
+            results['summary']['partial_platforms'] += 1
+        else:
+            results['summary']['unavailable_platforms'] += 1
     else:
-        results['summary']['unavailable_platforms'] += 1
+        print("\n[API测试] 微信热搜采集器已停用，跳过测试")
     
     print("\n[API测试] ========== 测试完成 ==========")
     print(f"[API测试] 总平台数: {results['summary']['total_platforms']}")

@@ -6,17 +6,33 @@ from backend.models.problem_model import (
     get_all_problems, get_problem_by_id, add_problem,
     update_problem, delete_problem, update_problem_tags
 )
-from backend.collectors.service import CollectionService
+from backend.config import Config
 import json
 import os
 import requests
 
 problems_bp = Blueprint('problems', __name__, url_prefix='/api/problems')
 
-# 初始化采集服务（使用组合模式）
-# 检查是否使用第三方API聚合平台
-use_third_party = os.getenv('USE_THIRD_PARTY_API', 'false').lower() == 'true'
-collection_service = CollectionService(use_third_party=use_third_party)
+collection_service = None
+
+
+def get_collection_service():
+    """按需初始化采集服务。采集平台关闭时不创建采集器。"""
+    global collection_service
+    if not Config.ENABLE_COLLECTION:
+        return None
+    if collection_service is None:
+        from backend.collectors.service import CollectionService
+        use_third_party = os.getenv('USE_THIRD_PARTY_API', 'false').lower() == 'true'
+        collection_service = CollectionService(use_third_party=use_third_party)
+    return collection_service
+
+
+def collection_disabled_response():
+    return jsonify({
+        'success': False,
+        'message': '采集平台已停用'
+    }), 503
 
 @problems_bp.route('/list', methods=['GET'])
 def list_problems():
@@ -249,9 +265,13 @@ def collect_questions():
             'success': False,
             'message': '主题不能为空'
         }), 400
+
+    service = get_collection_service()
+    if service is None:
+        return collection_disabled_response()
     
     try:
-        result = collection_service.collect_questions(
+        result = service.collect_questions(
             topic=topic,
             max_results=max_results,
             platform=platform,
@@ -270,10 +290,13 @@ def collect_questions():
 @problems_bp.route('/collect/platforms', methods=['GET'])
 def get_collect_platforms():
     """获取可用的采集平台列表"""
+    service = get_collection_service()
+    if service is None:
+        return collection_disabled_response()
     try:
-        platforms = collection_service.get_available_platforms()
+        platforms = service.get_available_platforms()
         # 获取所有平台（包括不可用的），用于显示
-        all_platforms = collection_service.get_all_platforms()
+        all_platforms = service.get_all_platforms()
         return jsonify({
             'success': True,
             'data': {
@@ -306,6 +329,8 @@ def get_problem_answers(problem_id):
 @problems_bp.route('/collect/diagnose', methods=['GET'])
 def diagnose_collection():
     """诊断采集系统"""
+    if not Config.ENABLE_COLLECTION:
+        return collection_disabled_response()
     try:
         from backend.collectors.diagnostics import diagnose_collectors, check_collection_flow
         from backend.collectors.interfaces import CollectionConfig
@@ -341,6 +366,8 @@ def diagnose_collection():
 @problems_bp.route('/collect/test-api', methods=['GET'])
 def test_platform_apis():
     """测试平台API可用性"""
+    if not Config.ENABLE_COLLECTION:
+        return collection_disabled_response()
     try:
         from backend.collectors.api_test import test_all_platforms
         

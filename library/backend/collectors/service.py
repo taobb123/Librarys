@@ -67,12 +67,16 @@ class CollectionService:
                 WeiboCollector()
             ]
         
-        # 添加微信热搜采集器（如果配置了聚合数据API密钥）
-        from backend.collectors.collectors.weixin_hot_collector import WeixinHotCollector
-        weixin_collector = WeixinHotCollector()
-        if weixin_collector.is_available():
-            collectors.append(weixin_collector)
-            print("[采集服务] 启用微信热搜采集器（聚合数据）")
+        # 微信热搜采集默认关闭，避免启动时启用该模块
+        from backend.config import Config
+        if Config.ENABLE_WEIXIN_HOT_COLLECTOR:
+            from backend.collectors.collectors.weixin_hot_collector import WeixinHotCollector
+            weixin_collector = WeixinHotCollector()
+            if weixin_collector.is_available():
+                collectors.append(weixin_collector)
+                print("[采集服务] 启用微信热搜采集器（聚合数据）")
+        else:
+            print("[采集服务] 微信热搜采集器已停用")
         
         # 组合数据处理器
         processor = QuestionProcessor(

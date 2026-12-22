@@ -1,9 +1,6 @@
 @echo off
+cd /d "%~dp0"
 
-:: 切换到前端目录并启动前端
+:: 只打开前端、后端两个窗口
 start "Frontend" cmd /k "cd /d frontend && npm run dev"
-
-:: 启动后端（假设 run.py 与本脚本在同级）
 start "Backend" cmd /k "python run.py"
-
-pause

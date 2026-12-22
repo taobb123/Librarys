@@ -10,17 +10,6 @@
     <main class="dash-main">
       <div class="dash-toolbar">
         <div class="search-panel">
-          <label class="search-scope">
-            <span>范围</span>
-            <select v-model="searchScope" @change="scheduleSearch">
-              <option value="title">书名</option>
-              <option value="author">作者</option>
-              <option value="category">分类</option>
-              <option value="tag">标签</option>
-              <option value="note">笔记</option>
-              <option value="passage">正文</option>
-            </select>
-          </label>
           <label class="search-box">
             <span class="search-icon" aria-hidden="true">⌕</span>
             <input
@@ -30,6 +19,18 @@
               @input="scheduleSearch"
             />
           </label>
+          <div class="search-scopes">
+            <button
+              v-for="scope in searchScopeOptions"
+              :key="scope"
+              type="button"
+              class="search-scope-tag"
+              :class="{ active: searchScope === scope }"
+              @click="selectSearchScope(scope)"
+            >
+              {{ searchScopeLabels[scope] }}
+            </button>
+          </div>
         </div>
         <div class="library-actions">
           <button type="button" class="action-btn" :disabled="bookStore.loading" @click="fileInput?.click()">
@@ -118,8 +119,8 @@
               <span class="result-copy">
                 <strong>{{ item.title }}</strong>
                 <em>笔记{{ item.page_number ? ` · 第 ${item.page_number} 页` : '' }}</em>
-                <small v-if="item.excerpt">{{ item.excerpt }}</small>
-                <small>{{ item.content }}</small>
+                <small v-if="item.excerpt" class="note-excerpt">{{ item.excerpt }}</small>
+                <small class="note-understanding">{{ item.content }}</small>
               </span>
             </button>
           </div>
@@ -222,6 +223,7 @@ const loading = ref(false)
 const error = ref('')
 const query = ref('')
 const searchScope = ref<SearchScope>('title')
+const searchScopeOptions: SearchScope[] = ['title', 'author', 'category', 'tag', 'note', 'passage']
 const searchScopeLabels: Record<SearchScope, string> = {
   title: '书名',
   author: '作者',
@@ -303,6 +305,12 @@ async function loadHome() {
   } finally {
     loading.value = false
   }
+}
+
+function selectSearchScope(scope: SearchScope) {
+  if (searchScope.value === scope) return
+  searchScope.value = scope
+  scheduleSearch()
 }
 
 function scheduleSearch() {
@@ -493,40 +501,41 @@ onMounted(async () => {
 
 .dash-toolbar {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
 }
 
 .search-panel {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 8px;
   flex: 1;
   min-width: 0;
 }
 
-.search-scope {
+.search-scopes {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  flex-shrink: 0;
-  padding: 0 10px 0 12px;
-  border: 1px solid #e0d6c8;
-  border-radius: 999px;
-  background: white;
-  color: #74695d;
-  font-size: 13px;
 }
 
-.search-scope select {
-  border: 0;
-  outline: none;
-  height: 42px;
+.search-scope-tag {
+  border: 1px solid #e0d6c8;
+  background: white;
+  border-radius: 999px;
+  padding: 4px 10px;
   font: inherit;
-  color: #2b2723;
-  background: transparent;
+  font-size: 12px;
   cursor: pointer;
+  color: #5d564e;
+}
+
+.search-scope-tag.active {
+  background: #2f6f52;
+  border-color: #2f6f52;
+  color: white;
 }
 
 .search-box {
@@ -669,8 +678,13 @@ button.stat {
   color: #5d564e;
 }
 
-.related-notes {
+.related-notes,
+.note-understanding {
   color: #2f6f52 !important;
+}
+
+.note-excerpt {
+  color: #8a5a12 !important;
 }
 
 .continue-btn {

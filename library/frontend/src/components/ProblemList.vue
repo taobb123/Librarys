@@ -3,7 +3,12 @@
     <div class="problem-list-header">
       <h2>问题目录</h2>
       <div class="header-actions">
-        <button @click="showCollectDialog = true" class="collect-btn" :disabled="loading">
+        <button
+          v-if="collectionEnabled"
+          @click="showCollectDialog = true"
+          class="collect-btn"
+          :disabled="loading"
+        >
           采集问题
         </button>
         <button @click="handleInitSample" class="init-btn" :disabled="loading">
@@ -18,7 +23,7 @@
     </div>
 
     <!-- 采集对话框 -->
-    <div v-if="showCollectDialog" class="collect-dialog-overlay" @click="showCollectDialog = false">
+    <div v-if="collectionEnabled && showCollectDialog" class="collect-dialog-overlay" @click="showCollectDialog = false">
       <div class="collect-dialog" @click.stop>
         <div class="dialog-header">
           <h3>从社交平台采集问题</h3>
@@ -234,6 +239,7 @@ const minAnswerUpvotes = ref(10)
 const collecting = ref(false)
 const collectResult = ref<CollectResult | null>(null)
 const availablePlatforms = ref<string[]>([])
+const collectionEnabled = false
 
 const categories = ['文学', '金融', '科技', '历史', '艺术']
 
@@ -385,7 +391,7 @@ async function loadAvailablePlatforms() {
       : (result.all.length > 0 ? result.all : ['知乎', '微博']) // 默认值
   } catch (error) {
     console.error('加载平台列表失败:', error)
-    availablePlatforms.value = ['知乎', '微博', '微信热搜'] // 默认值
+    availablePlatforms.value = ['知乎', '微博'] // 默认值
   }
 }
 
@@ -481,7 +487,9 @@ async function handleDiagnose() {
 
 onMounted(() => {
   fetchProblems()
-  loadAvailablePlatforms()
+  if (collectionEnabled) {
+    loadAvailablePlatforms()
+  }
 })
 </script>
 
