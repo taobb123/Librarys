@@ -223,11 +223,10 @@ const loading = ref(false)
 const error = ref('')
 const query = ref('')
 const searchScope = ref<SearchScope>('title')
-const searchScopeOptions: SearchScope[] = ['title', 'author', 'category', 'tag', 'note', 'passage']
+const searchScopeOptions: SearchScope[] = ['title', 'author', 'tag', 'note', 'passage']
 const searchScopeLabels: Record<SearchScope, string> = {
   title: '书名',
   author: '作者',
-  category: '分类',
   tag: '标签',
   note: '笔记',
   passage: '正文',

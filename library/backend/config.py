@@ -17,7 +17,7 @@ class Config:
     LIBRARY_DB_PATH = os.getenv('LIBRARY_DB_PATH', os.path.join(DATA_DIR, 'library.sqlite'))
     
     # 图书文件路径
-    BOOKS_PATH = os.getenv('BOOKS_PATH', 'D:\\Books')
+    BOOKS_PATH = os.getenv('BOOKS_PATH', 'F:\\Books')
     
     # Flask配置
     SECRET_KEY = os.getenv('SECRET_KEY', 'dev-secret-key-change-in-production')

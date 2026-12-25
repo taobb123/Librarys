@@ -89,7 +89,7 @@ def search_books():
     books = []
     passages = []
     notes = []
-    if scope in (None, 'title', 'author', 'category', 'tag', 'note'):
+    if scope in (None, 'title', 'author', 'tag', 'note'):
         books = search_library(query, scope=scope)
     if scope in (None, 'passage'):
         start_background_index()

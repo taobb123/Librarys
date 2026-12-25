@@ -45,23 +45,14 @@ def index():
     return jsonify({'message': 'Library API Server'})
 
 if __name__ == '__main__':
-    # 初始化图书 SQLite。问题模块仍使用 MySQL，失败时不影响图书库。
+    # 图书数据使用本地 SQLite，启动时不连接 MySQL。
     print("正在初始化图书数据库...")
     try:
-        from backend.models.library_db import init_library_database, migrate_books_from_mysql_if_empty
+        from backend.models.library_db import init_library_database
         init_library_database()
-        migrate_books_from_mysql_if_empty()
     except Exception as e:
         print(f"图书数据库初始化失败：{str(e)}")
 
-    print("正在初始化 MySQL...")
-    try:
-        from backend.models.db import init_database
-        init_database()
-    except Exception as e:
-        print(f"数据库初始化警告：{str(e)}")
-        print("请确保MySQL服务已启动，并检查config.py中的数据库配置")
-    
     # 启动Flask应用
     app.run(host='0.0.0.0', port=Config.PORT, debug=Config.DEBUG)
 

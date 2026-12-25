@@ -285,7 +285,7 @@ class LibraryPhase1Tests(unittest.TestCase):
 
         self.assertEqual(search_library('交易')[0]['match'], '书名')
         self.assertEqual(search_library('整理')[0]['match'], '作者')
-        self.assertEqual(search_library('金融')[0]['match'], '分类')
+        self.assertEqual(search_library('金融'), [])
         self.assertEqual(search_library('心态')[0]['match'], '标签')
         note_hit = search_library('仓位')[0]
         self.assertEqual(note_hit['match'], '笔记')
@@ -293,7 +293,6 @@ class LibraryPhase1Tests(unittest.TestCase):
         self.assertEqual(search_library('交易', scope='title')[0]['match'], '书名')
         self.assertEqual(search_library('整理', scope='title'), [])
         self.assertEqual(search_library('整理', scope='author')[0]['match'], '作者')
-        self.assertEqual(search_library('金融', scope='category')[0]['match'], '分类')
         self.assertEqual(search_library('心态', scope='tag')[0]['match'], '标签')
         self.assertEqual(search_library('仓位', scope='note')[0]['match'], '笔记')
         self.assertEqual(search_library('交易', scope='passage'), [])

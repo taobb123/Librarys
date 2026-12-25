@@ -54,12 +54,10 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { getDocument, GlobalWorkerOptions, TextLayer } from 'pdfjs-dist'
-import type { PDFDocumentProxy } from 'pdfjs-dist'
-import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { TextLayer } from 'pdfjs-dist'
+import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
+import { openPdfDocument } from '@/utils/pdfjs'
 import { ensureReadingPosition, flushReadingPosition, getReadingPosition, saveReadingPosition } from '@/utils/readingProgress'
-
-GlobalWorkerOptions.workerSrc = pdfWorker
 
 const props = defineProps<{
   bookId: number
@@ -99,7 +97,7 @@ const scrollEl = ref<HTMLElement | null>(null)
 const rootEl = ref<HTMLElement | null>(null)
 
 let pdfDoc: PDFDocumentProxy | null = null
-let loadingTask: ReturnType<typeof getDocument> | null = null
+let loadingTask: PDFDocumentLoadingTask | null = null
 let readyToSave = false
 let loadSeq = 0
 let saveTimer: ReturnType<typeof setTimeout> | null = null
@@ -209,11 +207,7 @@ async function loadPdf() {
   }
 
   try {
-    loadingTask = getDocument({
-      url: props.src,
-      withCredentials: false,
-      disableRange: true,
-    })
+    loadingTask = openPdfDocument(props.src)
     const doc = await loadingTask.promise
     if (seq !== loadSeq) {
       doc.cleanup()

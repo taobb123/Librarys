@@ -1,15 +1,13 @@
 import { getBookCoverUrl, getBookFileUrl } from '@/api/books'
-import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist'
-import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-
-GlobalWorkerOptions.workerSrc = pdfWorker
+import { openPdfDocument } from '@/utils/pdfjs'
 
 const coverBlobs = new Map<number, Blob>()
 const missingCovers = new Set<number>()
 const pendingCovers = new Map<number, Promise<Blob | null>>()
 
 async function renderPdfCover(bookId: number): Promise<Blob | null> {
-  const doc = await getDocument({ url: getBookFileUrl(bookId) }).promise
+  const loadingTask = openPdfDocument(getBookFileUrl(bookId))
+  const doc = await loadingTask.promise
   try {
     const page = await doc.getPage(1)
     const viewport = page.getViewport({ scale: 0.35 })
@@ -21,7 +19,7 @@ async function renderPdfCover(bookId: number): Promise<Blob | null> {
       canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.82)
     })
   } finally {
-    await doc.destroy()
+    await loadingTask.destroy()
   }
 }
 
@@ -29,9 +27,11 @@ async function loadCoverBlob(bookId: number, format?: string): Promise<Blob | nu
   try {
     const response = await fetch(getBookCoverUrl(bookId))
     if (response.ok) {
-      return await response.blob()
-    }
-    if (response.status !== 404) {
+      const blob = await response.blob()
+      if (blob.size > 0) {
+        return blob
+      }
+    } else if (response.status !== 404) {
       return null
     }
   } catch {

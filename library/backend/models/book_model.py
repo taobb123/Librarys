@@ -400,11 +400,11 @@ def _like_pattern(query):
     return f'%{escaped}%'
 
 
-SEARCH_SCOPES = {'title', 'author', 'category', 'tag', 'note', 'passage'}
+SEARCH_SCOPES = {'title', 'author', 'tag', 'note', 'passage'}
 
 
 def search_library(query, limit=40, scope=None):
-    """搜索书名、作者、分类、标签和阅读笔记。不搜索正文。"""
+    """搜索书名、作者、标签和阅读笔记。不搜索正文。"""
     text = (query or '').strip()
     if not text:
         return []
@@ -428,17 +428,15 @@ def search_library(query, limit=40, scope=None):
 
     conn = get_library_connection()
     try:
-        if scope in (None, 'title', 'author', 'category'):
+        if scope in (None, 'title', 'author'):
             field_sql = {
                 'title': "title LIKE ? ESCAPE '\\'",
                 'author': "IFNULL(author, '') LIKE ? ESCAPE '\\'",
-                'category': "IFNULL(category, '') LIKE ? ESCAPE '\\'",
             }.get(scope, """
                 title LIKE ? ESCAPE '\\'
                 OR IFNULL(author, '') LIKE ? ESCAPE '\\'
-                OR IFNULL(category, '') LIKE ? ESCAPE '\\'
             """)
-            params = (pattern, limit) if scope else (pattern, pattern, pattern, limit)
+            params = (pattern, limit) if scope else (pattern, pattern, limit)
             rows = conn.execute(f"""
                 SELECT {BOOK_COLUMNS}
                 FROM books
@@ -449,10 +447,8 @@ def search_library(query, limit=40, scope=None):
             for book in _attach_tags(rows_to_dicts(rows)):
                 if scope == 'title' or (scope is None and needle in (book.get('title') or '').lower()):
                     match = '书名'
-                elif scope == 'author' or (scope is None and needle in (book.get('author') or '').lower()):
-                    match = '作者'
                 else:
-                    match = '分类'
+                    match = '作者'
                 add_book(book, match)
 
         if scope in (None, 'tag'):

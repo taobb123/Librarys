@@ -21,7 +21,7 @@ def _cached_cover(book_id):
     folder = _cover_dir()
     for ext, mime in (('.jpg', 'image/jpeg'), ('.jpeg', 'image/jpeg'), ('.png', 'image/png'), ('.webp', 'image/webp'), ('.gif', 'image/gif')):
         path = os.path.join(folder, f'{book_id}{ext}')
-        if os.path.isfile(path):
+        if os.path.isfile(path) and os.path.getsize(path) > 0:
             return path, mime
     return None, None
 

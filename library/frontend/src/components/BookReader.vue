@@ -200,12 +200,13 @@
             </form>
             <p v-if="notes.length === 0" class="panel-empty">还没有笔记</p>
             <article v-for="note in notes" :key="note.id" class="asset-card note-card">
-              <button type="button" class="asset-main" @click="goToNote(note)">
-                <strong>{{ noteLabel(note) }}</strong>
-                <p v-if="note.excerpt" class="excerpt-text">{{ note.excerpt }}</p>
-                <p class="note-text">{{ note.content }}</p>
-                <small>{{ formatDate(note.created_at) }}</small>
+              <button type="button" class="asset-jump" @click="goToNote(note)">
+                {{ noteLabel(note) }}
               </button>
+              <p v-if="note.excerpt" class="excerpt-text">{{ note.excerpt }}</p>
+              <p class="note-text">{{ note.content }}</p>
+              <small>{{ formatDate(note.created_at) }}</small>
+              <button type="button" class="copy-btn" @click="copyNote(note)">复制</button>
               <button type="button" class="delete-btn" @click="removeNote(note.id)">删除</button>
             </article>
           </div>
@@ -214,11 +215,12 @@
             <p class="panel-hint">摘录来自笔记中保存的原文。</p>
             <p v-if="excerptNotes.length === 0" class="panel-empty">还没有摘录</p>
             <article v-for="note in excerptNotes" :key="note.id" class="asset-card">
-              <button type="button" class="asset-main" @click="goToNote(note)">
-                <strong>{{ noteLabel(note) }}</strong>
-                <p class="excerpt-text">{{ note.excerpt }}</p>
-                <small>{{ formatDate(note.created_at) }}</small>
+              <button type="button" class="asset-jump" @click="goToNote(note)">
+                {{ noteLabel(note) }}
               </button>
+              <p class="excerpt-text">{{ note.excerpt }}</p>
+              <small>{{ formatDate(note.created_at) }}</small>
+              <button type="button" class="copy-btn excerpt-copy" @click="copyExcerpt(note)">复制</button>
             </article>
           </div>
         </aside>
@@ -1075,6 +1077,35 @@ function removeNote(noteId: number) {
   }
 }
 
+function noteCopyText(note: ReadingNote) {
+  const parts = []
+  if (note.excerpt?.trim()) parts.push(note.excerpt.trim())
+  if (note.content?.trim()) parts.push(note.content.trim())
+  return parts.join('\n\n')
+}
+
+async function writeClipboard(text: string, successMessage: string) {
+  if (!text) {
+    showToast('没有可复制的内容')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(text)
+    showToast(successMessage)
+  } catch (err) {
+    console.error('复制失败:', err)
+    showToast('复制失败')
+  }
+}
+
+function copyNote(note: ReadingNote) {
+  writeClipboard(noteCopyText(note), '笔记已复制')
+}
+
+function copyExcerpt(note: ReadingNote) {
+  writeClipboard((note.excerpt || '').trim(), '摘录已复制')
+}
+
 function bookmarkLabel(bookmark: Bookmark) {
   const parts = []
   if (bookmark.page_number) parts.push(`第 ${bookmark.page_number} 页`)
@@ -1740,6 +1771,19 @@ async function handleToggleFavorite() {
   border-radius: 8px;
 }
 
+.asset-jump {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
 .asset-main strong,
 .excerpt-text,
 .note-text {
@@ -1754,6 +1798,8 @@ async function handleToggleFavorite() {
   background: #fff6df;
   color: #8a5a12;
   font-size: 13px;
+  user-select: text;
+  cursor: text;
 }
 
 .note-text {
@@ -1764,22 +1810,39 @@ async function handleToggleFavorite() {
   background: #eef6f1;
   color: #245c43;
   font-size: 13px;
+  user-select: text;
+  cursor: text;
 }
 
-.asset-main small {
+.asset-main small,
+.asset-card small {
   color: #8a8175;
   font-size: 11px;
+  user-select: text;
 }
 
+.copy-btn,
 .delete-btn {
   position: absolute;
-  right: 10px;
   bottom: 8px;
   border: none;
   background: transparent;
-  color: #c62828;
   cursor: pointer;
   font-size: 12px;
+}
+
+.copy-btn {
+  right: 48px;
+  color: #2f6f52;
+}
+
+.excerpt-copy {
+  right: 10px;
+}
+
+.delete-btn {
+  right: 10px;
+  color: #c62828;
 }
 
 .loading-overlay,

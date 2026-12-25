@@ -183,7 +183,7 @@ export async function getLibraryHome(): Promise<LibraryHome> {
   return response.data.data
 }
 
-export type SearchScope = 'title' | 'author' | 'category' | 'tag' | 'note' | 'passage'
+export type SearchScope = 'title' | 'author' | 'tag' | 'note' | 'passage'
 
 export async function searchLibrary(query: string, scope?: SearchScope): Promise<LibrarySearchResult> {
   const response = await api.get('/api/books/search', { params: { q: query, scope } })
