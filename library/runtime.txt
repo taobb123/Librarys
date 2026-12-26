@@ -1,0 +1,9 @@
+# 本机已验证可运行的版本。新机器请尽量保持一致。
+python=3.12.10
+node=22.24.0
+npm=10.9.9
+backend_port=5001
+frontend_port=5177
+books_path=F:\Books
+sqlite=data\library.sqlite
+mysql_required=false

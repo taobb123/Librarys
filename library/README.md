@@ -2,8 +2,9 @@
 
 ## 技术栈
 - 后端：Python Flask
-- 数据库：MySQL
+- 数据库：本地 SQLite（图书、书签、笔记、进度）
 - 前端：Vue.js 3 + TypeScript
+- 运行环境：见 `runtime.txt`、`RESTORE.md`
 
 ## 功能特性
 - ✅ 图书分类管理（文学、金融、科技、历史、艺术）
@@ -36,62 +37,27 @@ library/
 
 ## 安装说明
 
-### 后端
+新机器复原请看 [RESTORE.md](RESTORE.md)。本机快速安装：
 
-1. 安装Python依赖：
-   ```bash
-   pip install -r requirements.txt
-   ```
+```bat
+setup.bat
+```
 
-2. 配置MySQL数据库：
-   - 确保MySQL服务已启动
-   - 修改 `backend/config.py` 中的数据库配置：
-     ```python
-     MYSQL_HOST = 'localhost'
-     MYSQL_PORT = 3306
-     MYSQL_USER = 'root'
-     MYSQL_PASSWORD = 'your_password'
-     MYSQL_DATABASE = 'library'
-     ```
+默认配置：
 
-3. 配置图书路径：
-   - 修改 `backend/config.py` 中的 `BOOKS_PATH`，默认：`D:\Books`
+- 不安装、不启动 MySQL
+- 图书数据库：`data\library.sqlite`（需单独复制，不进 Git）
+- 书库路径：`F:\Books`
+- 后端：http://localhost:5001
+- 前端：http://localhost:5177
 
-4. 运行后端：
-   ```bash
-   python backend/app.py
-   ```
-   后端将在 `http://localhost:5000` 启动
-
-### 前端
-
-1. 进入前端目录：
-   ```bash
-   cd frontend
-   ```
-
-2. 安装依赖：
-   ```bash
-   npm install
-   ```
-
-3. 配置API地址（可选）：
-   创建 `frontend/.env` 文件：
-   ```
-   VITE_API_BASE_URL=http://localhost:5000
-   ```
-
-4. 启动开发服务器：
-   ```bash
-   npm run dev
-   ```
-   前端将在 `http://localhost:5173` 启动（Vite默认端口）
+启动：双击桌面“图书天堂”，或运行 `Librarys.bat`。
 
 ## 使用说明
 
 1. **扫描图书**：
    - 点击左侧"扫描图书"按钮
-   - 系统会自动扫描 `D:\Books` 目录下的PDF、EPUB、AZW3、MOBI文件
+   - 系统会自动扫描 `F:\Books` 目录下的PDF、EPUB、AZW3、MOBI文件
    - 扫描的图书会自动添加到数据库
 
 2. **浏览图书**：
@@ -128,8 +94,9 @@ library/
 
 ## 注意事项
 
-- 确保MySQL服务已启动
-- 确保图书目录路径正确（默认：`D:\Books`）
+- 不需要启动 MySQL
+- 确保图书目录路径正确（默认：`F:\Books`）
+- 确保已复制 `data\library.sqlite`
 - EPUB格式需要后端支持CORS
 - PDF格式建议使用现代浏览器
 

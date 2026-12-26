@@ -3,7 +3,7 @@ cd /d "%~dp0"
 
 if not exist ".venv\Scripts\python.exe" (
   echo 未找到虚拟环境: .venv\Scripts\python.exe
-  echo 请先在本目录创建虚拟环境并安装依赖。
+  echo 请先运行 setup.bat 安装运行环境。
   pause
   exit /b 1
 )

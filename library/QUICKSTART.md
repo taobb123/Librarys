@@ -1,84 +1,74 @@
 # 快速启动指南
 
+新机器完整复原请先看 [RESTORE.md](RESTORE.md)。
+
 ## 前置要求
 
-1. **Python 3.8+**
-2. **Node.js 20.19+ 或 22.12+**
-3. **MySQL 5.7+**
+1. Python 3.12.x
+2. Node.js 20.19+ 或 22.12+
+3. 不需要 MySQL
+
+版本记录见 `runtime.txt`。
 
 ## 快速开始
 
-### 1. 配置数据库
+### 1. 安装环境
 
-编辑 `backend/config.py`，设置MySQL连接信息：
+在 `library` 目录运行：
 
-```python
-MYSQL_HOST = 'localhost'
-MYSQL_PORT = 3306
-MYSQL_USER = 'root'
-MYSQL_PASSWORD = 'your_password'
-MYSQL_DATABASE = 'library'
-BOOKS_PATH = 'D:\\Books'  # 你的图书目录路径
+```bat
+setup.bat
 ```
 
-### 2. 启动后端
+它会创建虚拟环境、安装前后端依赖，并在桌面创建“图书天堂”快捷方式。
 
-```bash
-# 安装Python依赖
-pip install -r requirements.txt
+如果已经安装过，只需确认：
 
-# 启动Flask服务（会自动初始化数据库）
-# 方式1：使用项目根目录的启动脚本（推荐）
-python run.py
+- 图书数据库位于 `library\data\library.sqlite`
+- 书库目录存在，默认 `F:\Books`
 
-# 方式2：直接运行backend/app.py（需要从项目根目录运行）
-python backend/app.py
+### 2. 启动
+
+推荐双击桌面“图书天堂”，或运行：
+
+```bat
+Librarys.bat
 ```
 
-后端将在 `http://localhost:5000` 启动
+也可以手动启动：
 
-### 3. 启动前端
+```bat
+.venv\Scripts\python.exe run.py
+```
 
-```bash
-# 进入前端目录
+```bat
 cd frontend
-
-# 安装依赖
-npm install
-
-# 启动开发服务器
 npm run dev
 ```
 
-前端将在 `http://localhost:5173` 启动
+- 后端：http://localhost:5001
+- 前端：http://localhost:5177
 
-### 4. 使用系统
+### 3. 使用
 
-1. 在浏览器中打开 `http://localhost:5173`
-2. 点击左侧"扫描图书"按钮，扫描 `D:\Books` 目录
-3. 从左侧列表中选择图书开始阅读
+1. 浏览器打开 http://localhost:5177
+2. 从首页或书库选择图书开始阅读
+3. 如需重新扫描书库，确认 `BOOKS_PATH` 指向实际目录后再点“扫描图书”
 
 ## 故障排查
 
 ### 后端无法启动
 
-- **检查MySQL服务是否运行**
-- **检查数据库配置是否正确**
-- **确保有创建数据库的权限**
+- 先运行 `setup.bat`
+- 确认使用的是 `.venv\Scripts\python.exe`，不要用未安装依赖的全局 Python
+- 运行 `.venv\Scripts\python.exe check_runtime.py`
+
+### 能看到书单，但打不开正文
+
+- 确认电子书文件还在
+- 运行 `.venv\Scripts\python.exe remap_books_path.py --books-path "实际书库目录"`
 
 ### 前端无法连接后端
 
-- **检查后端是否已启动**（访问 `http://localhost:5000/api/health`）
-- **检查前端 `.env` 文件中的 `VITE_API_BASE_URL` 配置**
-
-### 无法加载EPUB
-
-- **确保后端已正确配置CORS**
-- **检查浏览器控制台是否有跨域错误**
-
-## 下一步
-
-- 添加更多电子书到 `D:\Books` 目录
-- 使用书签功能保存阅读进度
-- 为书签添加笔记
-
+- 确认后端已启动：http://localhost:5001/api/health
+- 确认 `frontend\.env` 中是 `VITE_API_BASE_URL=http://localhost:5001`
